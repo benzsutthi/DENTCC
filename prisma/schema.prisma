@@ -1,0 +1,178 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model HospitalConfig {
+  id                String   @id @default("default")
+  hcode             String   @default("10670")
+  hospitalName      String   @default("กลุ่มงานทันตกรรม โรงพยาบาลตัวอย่าง (DENTCC)")
+  phone             String   @default("02-000-0000")
+  address           String   @default("อาคารผู้ป่วยนอก ชั้น 2 แผนกทันตกรรม")
+  mophMode          String   @default("SANDBOX") // SANDBOX | LIVE
+  mophApiBaseUrl    String   @default("https://moph-appointment-cms.moph.go.th/api/v1")
+  mophApiToken      String   @default("")
+  mophPushPath      String   @default("/appointments")
+  mophPullPath      String   @default("/appointments/sync")
+  lineMode          String   @default("SANDBOX") // SANDBOX | LIVE
+  lineLiffId        String   @default("")
+  lineChannelToken  String   @default("")
+  updatedAt         DateTime @updatedAt
+}
+
+model StaffUser {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  fullName     String
+  role         String   @default("STAFF") // ADMIN | DENTIST | STAFF
+  providerId   String?  @unique
+  licenseNo    String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  slots        AppointmentSlot[]
+  appointments Appointment[]
+}
+
+model Clinic {
+  id             String   @id @default(cuid())
+  code           String   @unique
+  mophClinicCode String
+  name           String
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  services     DentalService[]
+  slots        AppointmentSlot[]
+  appointments Appointment[]
+}
+
+model DentalService {
+  id              String   @id @default(cuid())
+  clinicId        String
+  code            String   @unique
+  name            String
+  durationMinutes Int      @default(30)
+  description     String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  clinic       Clinic        @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+}
+
+model AppointmentSlot {
+  id          String   @id @default(cuid())
+  clinicId    String
+  dentistId   String?
+  date        String   // YYYY-MM-DD
+  startTime   String   // HH:mm
+  endTime     String   // HH:mm
+  maxQuota    Int      @default(4)
+  bookedCount Int      @default(0)
+  status      String   @default("OPEN") // OPEN | CLOSED | HOLIDAY
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  clinic       Clinic        @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  dentist      StaffUser?    @relation(fields: [dentistId], references: [id], onDelete: SetNull)
+  appointments Appointment[]
+
+  @@index([clinicId, date, status])
+  @@unique([clinicId, date, startTime, dentistId])
+}
+
+model Patient {
+  id              String   @id @default(cuid())
+  cid             String   @unique
+  lineUserId      String?  @unique
+  lineDisplayName String?
+  fullName        String
+  phone           String
+  healthRight     String   @default("สิทธิบัตรทอง (30 บาท)")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  appointments Appointment[]
+
+  @@index([phone])
+}
+
+model Appointment {
+  id                String   @id @default(cuid())
+  bookingCode       String   @unique
+  patientId         String
+  clinicId          String
+  serviceId         String
+  slotId            String
+  dentistId         String?
+  appointmentDate   String   // YYYY-MM-DD (denormalized for fast query)
+  startTime         String   // HH:mm
+  endTime           String   // HH:mm
+  source            String   @default("LINE_LIFF") // LINE_LIFF | MOPH_HUB | STAFF_PORTAL
+  status            String   @default("CONFIRMED") // CONFIRMED | CHECKED_IN | COMPLETED | RESCHEDULED | CANCELLED
+  symptoms          String?
+  rescheduleReason  String?
+  mophAppointmentId String?  @unique
+  mophSyncStatus    String   @default("PENDING") // PENDING | SYNCED | FAILED
+  mophSyncedAt      DateTime?
+  reminderSentAt    DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  patient       Patient           @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  clinic        Clinic            @relation(fields: [clinicId], references: [id])
+  service       DentalService     @relation(fields: [serviceId], references: [id])
+  slot          AppointmentSlot   @relation(fields: [slotId], references: [id])
+  dentist       StaffUser?        @relation(fields: [dentistId], references: [id], onDelete: SetNull)
+  mophLogs      MophSyncLog[]
+  notifications NotificationLog[]
+
+  @@index([appointmentDate, status])
+  @@index([patientId, appointmentDate])
+  @@index([mophSyncStatus])
+}
+
+model MophSyncLog {
+  id              String   @id @default(cuid())
+  direction       String   // PUSH | PULL
+  action          String   // CREATE | UPDATE | CANCEL | SYNC_PULL
+  appointmentId   String?
+  status          String   // SUCCESS | FAILED
+  httpStatus      Int?
+  requestPayload  String?
+  responsePayload String?
+  errorMessage    String?
+  createdAt       DateTime @default(now())
+
+  appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([status])
+}
+
+model NotificationLog {
+  id             String   @id @default(cuid())
+  appointmentId  String?
+  lineUserId     String
+  type           String   // CONFIRM | REMINDER | RESCHEDULE | CANCEL
+  status         String   // SENT | SANDBOX | FAILED
+  title          String
+  messagePayload String
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+
+  appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
