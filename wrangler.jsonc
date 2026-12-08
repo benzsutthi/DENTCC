@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dentcc",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-08",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dentcc-db",
+      "database_id": "5f6a0d42-fe82-4ef8-8576-e3473aeb8bf8"
+    }
+  ]
+}
