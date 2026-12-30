@@ -1,0 +1,2140 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chokchai Dent Booking — โรงพยาบาลโชคชัย (HCODE 10876)</title>
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="apple-touch-icon" href="/icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#0F8A73" />
+  <meta property="og:title" content="Chokchai Dent Booking — โรงพยาบาลโชคชัย" />
+  <meta property="og:description" content="ระบบนัดหมายทันตกรรมออนไลน์ โรงพยาบาลโชคชัย (HCODE 10876)" />
+  <meta property="og:image" content="https://dentcc.benzsutthi.workers.dev/icon.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    html { font-size: 16px; scroll-behavior: smooth; }
+    body { font-family: 'Noto Sans Thai', system-ui, sans-serif; line-height: 1.65; -webkit-tap-highlight-color: transparent; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    .fade-up { animation: fadeUp 0.22s ease-out both; }
+    @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+    .skeleton { background: linear-gradient(90deg, #e2ece8 25%, #f2f8f6 50%, #e2ece8 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen text-base">
+  <div id="root"></div>
+  <div id="toast" class="hidden fixed bottom-6 right-6 z-50 max-w-md bg-emerald-800 text-white px-5 py-4 rounded-2xl shadow-xl text-sm font-semibold"></div>
+
+  <script>
+    const INITIAL_ROUTE = __INITIAL_ROUTE__;
+    const URL_TAB = new URLSearchParams(window.location.search).get('tab');
+    const HEALTH_RIGHTS = [
+      'ประกันสุขภาพบัตรทอง (UC)',
+      'ประกันสังคม (SSO)',
+      'จ่ายตรง (CSCD)',
+      'อปท.',
+      'ไม่ทราบสิทธิ์การรักษา'
+    ];
+    const THAI_MONTHS_FULL = [
+      'มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
+      'กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'
+    ];
+    const nowInit = new Date();
+    const state = {
+      route: INITIAL_ROUTE.startsWith('/liff') ? 'liff' : INITIAL_ROUTE.startsWith('/staff') ? 'staff' : 'home',
+      liffTab: URL_TAB === 'my' ? 'my' : URL_TAB === 'book' ? 'book' : URL_TAB === 'prices' ? 'prices' : 'home',
+      priceRightFilter: 'ALL',
+      calYear: nowInit.getFullYear(),
+      calMonth: nowInit.getMonth(),
+      selectedDate: '',
+      staffTab: 'daily',
+      staffDailyMode: 'with_appts',
+      staffViewMode: 'calendar',
+      staffCalYear: nowInit.getFullYear(),
+      staffCalMonth: nowInit.getMonth(),
+      staffCalSelectedDate: '',
+      staffDentistFilter: 'ALL',
+      staffIncludeCancelled: false,
+      staffSearch: '',
+      staffStatusFilter: 'ALL',
+      staffDentistSubTab: 'slots',
+      staffSlotClinicFilter: 'ALL',
+      staffSlotDateFilter: '',
+      staffPriceClinicFilter: 'ALL',
+      staffSelectedClinicId: '',
+      staffShowNewClinicForm: false,
+      staffUser: null,
+      hospital: null,
+      dentists: [],
+      clinics: [],
+      slots: [],
+      myAppointments: [],
+      selectedCard: null,
+      staffDash: null,
+      mophLogs: [],
+      notifLogs: [],
+      loading: true,
+      submitting: false,
+      liffInitialized: false,
+      liffLoggedIn: false,
+      lineProfile: { userId: 'U_DEMO_PATIENT_001', displayName: 'สมหญิง ใจงาม (Demo)', isDemo: true },
+      staffSlotStatusFilter: 'ALL',
+      staffSlotDaysRange: 7,
+      bulkDaysOfWeek: [1, 2, 3, 4, 5],
+      draft: { clinicId: '', serviceId: '', slotId: '', anyDentist: true, dentistId: '', cid: '', fullName: '', phone: '', healthRight: 'ประกันสุขภาพบัตรทอง (UC)', symptoms: '' }
+    };
+
+    const THAI_DAYS_FULL = ['วันอาทิตย์','วันจันทร์','วันอังคาร','วันพุธ','วันพฤหัสบดี','วันศุกร์','วันเสาร์'];
+
+    function fmtThaiFullDate(ds) {
+      if (!ds || !ds.includes('-')) return ds || '';
+      const p = ds.split('-').map(Number);
+      const dt = new Date(p[0], p[1] - 1, p[2]);
+      return THAI_DAYS_FULL[dt.getDay()] + 'ที่ ' + p[2] + ' ' + THAI_MONTHS_FULL[p[1] - 1] + ' ' + (p[0] + 543);
+    }
+
+    function changeStaffCalMonth(delta) {
+      let m = state.staffCalMonth + delta;
+      let y = state.staffCalYear;
+      if (m < 0) { m = 11; y -= 1; }
+      if (m > 11) { m = 0; y += 1; }
+      state.staffCalMonth = m;
+      state.staffCalYear = y;
+      render();
+    }
+
+    function selectStaffCalDate(ds) {
+      state.staffCalSelectedDate = ds;
+      if (ds && ds.includes('-')) {
+        const p = ds.split('-').map(Number);
+        state.staffCalYear = p[0];
+        state.staffCalMonth = p[1] - 1;
+      }
+      render();
+    }
+
+    function toggleBulkDow(dow) {
+      const idx = state.bulkDaysOfWeek.indexOf(dow);
+      if (idx === -1) state.bulkDaysOfWeek.push(dow);
+      else state.bulkDaysOfWeek.splice(idx, 1);
+      render();
+    }
+
+    function setBulkDowPreset(arr) {
+      state.bulkDaysOfWeek = arr.slice();
+      render();
+    }
+
+    function setSlotTimePreset(st, en) {
+      const a = document.getElementById('open-start-time');
+      const b = document.getElementById('open-end-time');
+      if (a) a.value = st;
+      if (b) b.value = en;
+    }
+
+    async function openCustomSlots(e) {
+      e.preventDefault();
+      if (!state.bulkDaysOfWeek || state.bulkDaysOfWeek.length === 0) {
+        toast('กรุณาเลือกวันในสัปดาห์อย่างน้อย 1 วัน');
+        return;
+      }
+      const body = {
+        clinicId: document.getElementById('open-clinic').value,
+        startTime: document.getElementById('open-start-time').value,
+        endTime: document.getElementById('open-end-time').value,
+        maxQuota: parseInt(document.getElementById('open-quota').value, 10) || 1,
+        dentistId: document.getElementById('open-dentist').value,
+        startDate: document.getElementById('bulk-start').value,
+        endDate: document.getElementById('bulk-end').value,
+        daysOfWeek: state.bulkDaysOfWeek.slice()
+      };
+      const res = await fetch('/api/staff/slots/open', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || 'เปิด Slot ไม่สำเร็จ'); return; }
+      toast(data.message || 'เปิด Slot เรียบร้อยแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function deleteSlot(slotId) {
+      if (!confirm('ยืนยันการลบ Slot รอบเวลานี้ใช่หรือไม่?')) return;
+      const res = await fetch('/api/staff/slots', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slotId: slotId })
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || 'ลบ Slot ไม่สำเร็จ'); return; }
+      toast(data.message || 'ลบ Slot เรียบร้อยแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    function setBulkDays(days) {
+      const s = document.getElementById('bulk-start');
+      const e = document.getElementById('bulk-end');
+      if (!s || !e) return;
+      const base = s.value ? new Date(s.value + 'T00:00:00') : new Date();
+      const end = new Date(base.getTime() + days * 86400000);
+      e.value = end.toISOString().slice(0, 10);
+    }
+
+    function esc(v) {
+      return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function toast(msg, type) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      const isErr = type === 'error' || /ไม่สำเร็จ|ไม่ถูกต้อง|ผิดพลาด|เต็มแล้ว|ขัดข้อง|กรุณา/.test(String(msg || ''));
+      el.className = 'fixed bottom-6 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 z-50 max-w-md w-[92vw] sm:w-auto px-5 py-3.5 rounded-2xl shadow-2xl text-sm font-bold flex items-center gap-2.5 fade-up ' +
+        (isErr ? 'bg-rose-700 text-white border border-rose-500' : 'bg-[#0D7A66] text-white border border-emerald-400/40');
+      el.textContent = (isErr ? '⚠ ' : '✓ ') + msg;
+      el.classList.remove('hidden');
+      clearTimeout(window.__t);
+      window.__t = setTimeout(function() { el.classList.add('hidden'); }, 4200);
+    }
+
+    async function safeFetch(url, opts, timeoutMs) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(function() { ctrl.abort(); }, timeoutMs || 15000);
+      try {
+        const res = await fetch(url, Object.assign({}, opts || {}, { signal: ctrl.signal }));
+        let data = {};
+        try { data = await res.json(); } catch (_) { data = { error: 'ไม่สามารถอ่านข้อมูลจากเซิร์ฟเวอร์ได้' }; }
+        return { ok: res.ok, status: res.status, data: data };
+      } catch (err) {
+        return { ok: false, status: 0, data: { error: err && err.name === 'AbortError' ? 'การเชื่อมต่อล่าช้า กรุณาลองใหม่อีกครั้ง' : 'เชื่อมต่ออินเทอร์เน็ตไม่สำเร็จ กรุณาลองใหม่' } };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function copyText(txt, label) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(function(){ toast('คัดลอก ' + (label || txt) + ' แล้ว'); });
+      } else {
+        toast(txt);
+      }
+    }
+
+    function validateThaiCID(raw) {
+      const c = String(raw || '').replace(/\D/g, '');
+      if (c.length !== 13) return false;
+      let sum = 0;
+      for (let i = 0; i < 12; i++) sum += parseInt(c[i], 10) * (13 - i);
+      return ((11 - (sum % 11)) % 10) === parseInt(c[12], 10);
+    }
+
+    function onCidInput(el) {
+      const clean = String(el.value || '').replace(/\D/g, '').slice(0, 13);
+      if (el.value !== clean) el.value = clean;
+      state.draft.cid = clean;
+      const ok = validateThaiCID(clean);
+      const st = document.getElementById('cid-status');
+      if (st) {
+        st.className = 'text-sm font-medium mt-1 ' + (ok ? 'text-emerald-700' : 'text-rose-600');
+        st.textContent = ok
+          ? '✓ เลขบัตรประชาชนถูกต้อง'
+          : (clean.length < 13 ? 'กรุณากรอกให้ครบ 13 หลัก (' + clean.length + '/13)' : '✕ เลขบัตรประชาชนไม่ถูกต้อง');
+      }
+      const btn = document.getElementById('book-submit-btn');
+      if (btn) btn.disabled = !(ok && state.draft.slotId);
+    }
+
+    function maskCID(raw) {
+      const c = String(raw || '').replace(/\D/g, '');
+      return c.length === 13 ? c[0] + '-' + c.slice(1,5) + '-XXXXX-' + c.slice(10,12) + '-' + c[12] : raw;
+    }
+
+    function fmtDate(d) {
+      if (!d || !d.includes('-')) return d || '';
+      const parts = d.split('-').map(Number);
+      const mo = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+      return parts[2] + ' ' + mo[parts[1]-1] + ' ' + (parts[0]+543);
+    }
+
+    function shortDentist(name) {
+      if (!name) return 'ไม่ระบุหมอ';
+      return name.split(' ')[0];
+    }
+
+    function badgeStatus(s) {
+      const m = {
+        CONFIRMED: ['ยืนยันนัดแล้ว','bg-emerald-100 text-emerald-900 border border-emerald-200'],
+        CHECKED_IN: ['เช็กอินแล้ว','bg-sky-100 text-sky-900 border border-sky-200'],
+        COMPLETED: ['รับบริการแล้ว','bg-slate-200 text-slate-800 border border-slate-300'],
+        RESCHEDULED: ['เลื่อนนัดแล้ว','bg-amber-100 text-amber-900 border border-amber-200'],
+        CANCELLED: ['ยกเลิกนัด','bg-rose-100 text-rose-800 border border-rose-200']
+      };
+      const pair = m[s] || [s, 'bg-slate-100 text-slate-700'];
+      return '<span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold ' + pair[1] + '">' + pair[0] + '</span>';
+    }
+
+    async function initLineLiff(liffId) {
+      if (state.liffInitialized || !liffId || typeof window.liff === 'undefined') return;
+      state.liffInitialized = true;
+      try {
+        await window.liff.init({ liffId: liffId });
+        if (window.liff.isLoggedIn()) {
+          const p = await window.liff.getProfile();
+          state.liffLoggedIn = true;
+          state.lineProfile = { userId: p.userId, displayName: p.displayName, pictureUrl: p.pictureUrl, isDemo: false };
+          // Keep LINE displayName separate from real fullName
+        } else if (window.liff.isInClient()) {
+          window.liff.login();
+        }
+      } catch (err) {
+        console.warn('LIFF init error:', err);
+      }
+    }
+
+    function loginWithLine() {
+      if (typeof window.liff !== 'undefined' && state.hospital && state.hospital.lineLiffId) {
+        window.liff.login({ redirectUri: window.location.origin + '/liff' });
+      }
+    }
+
+    async function go(route) {
+      state.route = route;
+      history.pushState({}, '', route === 'home' ? '/' : '/' + route);
+      if (route === 'liff') await loadLiffData();
+      if (route === 'staff') await loadStaffSession();
+      render();
+    }
+
+    function syncSelectedDateWithSlots() {
+      const openSlots = state.slots.filter(function(s){ return s.availableQuota > 0; });
+      if (!openSlots.length) { state.selectedDate = ''; state.draft.slotId = ''; return; }
+      const hasCurrent = state.selectedDate && openSlots.some(function(s){ return s.date === state.selectedDate; });
+      if (!hasCurrent) {
+        state.selectedDate = openSlots[0].date;
+        const p = state.selectedDate.split('-').map(Number);
+        state.calYear = p[0];
+        state.calMonth = p[1] - 1;
+      }
+      const daySlots = openSlots.filter(function(s){ return s.date === state.selectedDate; });
+      if (!daySlots.some(function(s){ return s.id === state.draft.slotId; })) {
+        state.draft.slotId = daySlots[0] ? daySlots[0].id : '';
+      }
+    }
+
+    async function loadLiffData() {
+      const cRes = await fetch('/api/clinics').then(function(r){ return r.json(); });
+      state.hospital = cRes.hospital;
+      state.dentists = cRes.dentists || [];
+      state.clinics = cRes.clinics || [];
+
+      if (state.hospital && state.hospital.lineLiffId) {
+        await initLineLiff(state.hospital.lineLiffId);
+      }
+
+      const myRes = await fetch('/api/appointments/my?lineUserId=' + encodeURIComponent(state.lineProfile.userId)).then(function(r){ return r.json(); });
+      state.myAppointments = myRes.appointments || [];
+
+      if (!state.draft.clinicId && state.clinics.length) {
+        state.draft.clinicId = state.clinics[0].id;
+        state.draft.serviceId = (state.clinics[0].services[0] && state.clinics[0].services[0].id) || '';
+      }
+      if (state.draft.clinicId) {
+        const sRes = await fetch('/api/slots?clinicId=' + encodeURIComponent(state.draft.clinicId)).then(function(r){ return r.json(); });
+        state.slots = sRes.slots || [];
+        syncSelectedDateWithSlots();
+      }
+    }
+
+    function changeCalendarMonth(delta) {
+      let m = state.calMonth + delta;
+      let y = state.calYear;
+      if (m < 0) { m = 11; y--; }
+      if (m > 11) { m = 0; y++; }
+      state.calMonth = m;
+      state.calYear = y;
+      render();
+    }
+
+    function selectCalendarDate(dateStr) {
+      state.selectedDate = dateStr;
+      const daySlots = state.slots.filter(function(s){ return s.date === dateStr && s.availableQuota > 0; });
+      state.draft.slotId = daySlots[0] ? daySlots[0].id : '';
+      render();
+    }
+
+    async function loadStaffSession() {
+      const me = await fetch('/api/auth/me');
+      if (me.ok) {
+        state.staffUser = (await me.json()).user;
+        await loadStaffData();
+      } else {
+        state.staffUser = null;
+      }
+    }
+
+    async function loadStaffData() {
+      const res = await Promise.all([
+        fetch('/api/staff/dashboard').then(function(r){ return r.json(); }),
+        fetch('/api/staff/moph/logs').then(function(r){ return r.json(); }),
+        fetch('/api/staff/notifications').then(function(r){ return r.json(); })
+      ]);
+      state.staffDash = res[0];
+      state.mophLogs = res[1].logs || [];
+      state.notifLogs = res[2].logs || [];
+    }
+
+    async function bookServiceFromPrice(clinicId, serviceId) {
+      state.draft.clinicId = clinicId;
+      state.draft.serviceId = serviceId;
+      state.draft.slotId = '';
+      state.selectedDate = '';
+      state.liffTab = 'book';
+      await loadLiffData();
+      state.draft.clinicId = clinicId;
+      state.draft.serviceId = serviceId;
+      render();
+    }
+
+    async function handleBook(e) {
+      e.preventDefault();
+      if (state.submitting) return;
+      if (!state.draft.slotId) { toast('กรุณาเลือกวันที่และช่วงเวลาที่ต้องการจอง', 'error'); return; }
+      if (!validateThaiCID(state.draft.cid)) { toast('กรุณากรอกเลขบัตรประชาชน 13 หลักให้ถูกต้อง', 'error'); return; }
+      if (String(state.draft.fullName || '').trim().length < 3) { toast('กรุณากรอกชื่อ-นามสกุลจริงตามบัตรประชาชน', 'error'); return; }
+      state.submitting = true;
+      const btn = document.getElementById('book-submit-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'กำลังบันทึกการนัดหมาย...'; }
+      try {
+        const payload = Object.assign({}, state.draft, {
+          lineUserId: state.lineProfile.userId,
+          lineDisplayName: state.lineProfile.displayName,
+          source: 'LINE_LIFF'
+        });
+        const r = await safeFetch('/api/appointments', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!r.ok) {
+          toast(r.data.error || 'จองไม่สำเร็จ กรุณาลองใหม่', 'error');
+          await loadSlots(state.draft.clinicId);
+          return;
+        }
+        const data = r.data;
+        const lineNote = data.lineNotification && data.lineNotification.status === 'SENT' ? 'ส่งบัตรนัดเข้าแชท LINE แล้ว!' : 'บันทึกข้อมูลเรียบร้อย';
+        toast('จองนัดสำเร็จ! ' + lineNote);
+        state.selectedCard = data.appointment;
+        state.draft.slotId = '';
+        state.draft.symptoms = '';
+        state.liffTab = 'card';
+        await loadLiffData();
+      } finally {
+        state.submitting = false;
+        render();
+      }
+    }
+
+    async function handleStaffLogin(e) {
+      e.preventDefault();
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: document.getElementById('login-u').value, password: document.getElementById('login-p').value })
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || 'เข้าสู่ระบบไม่สำเร็จ'); return; }
+      state.staffUser = data.user;
+      await loadStaffData();
+      render();
+    }
+
+    async function handleLogout() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      state.staffUser = null;
+      render();
+    }
+
+    async function patchAppt(id, status, reason) {
+      if (status === 'CANCELLED' && !confirm('ยืนยันการยกเลิกนัดหมายนี้ใช่หรือไม่?')) return;
+      const res = await fetch('/api/appointments/' + id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: status, rescheduleReason: reason })
+      });
+      if (res.ok) {
+        toast('อัปเดตสถานะและซิงค์ MOPH เรียบร้อยแล้ว');
+        if (state.route === 'liff') {
+          await loadLiffData();
+          state.selectedCard = state.myAppointments.find(function(a){ return a.id === id; }) || state.selectedCard;
+        } else {
+          await loadStaffData();
+        }
+        render();
+      }
+    }
+
+    // Staff Dentist Management Actions
+    async function addNewDentist(e) {
+      e.preventDefault();
+      const fullName = document.getElementById('new-doc-name').value.trim();
+      const licenseNo = document.getElementById('new-doc-lic').value.trim();
+      const username = document.getElementById('new-doc-user').value.trim();
+      const res = await fetch('/api/staff/dentists', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName: fullName, licenseNo: licenseNo, username: username })
+      });
+      const data = await res.json();
+      toast(data.message || data.error || 'เพิ่มทันตแพทย์แล้ว');
+      if (res.ok) { await loadStaffData(); render(); }
+    }
+
+    async function saveDentistRow(id) {
+      const fullName = document.getElementById('doc-name-' + id).value.trim();
+      const licenseNo = document.getElementById('doc-lic-' + id).value.trim();
+      const res = await fetch('/api/staff/dentists', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: id, fullName: fullName, licenseNo: licenseNo })
+      });
+      const data = await res.json();
+      toast(data.message || 'บันทึกชื่อทันตแพทย์แล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function toggleDentistActive(id, nextActive) {
+      const res = await fetch('/api/staff/dentists', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: id, active: nextActive })
+      });
+      const data = await res.json();
+      toast(data.message || 'อัปเดตสถานะทันตแพทย์แล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function bulkAssignDentist(e) {
+      e.preventDefault();
+      if (!state.bulkDaysOfWeek || state.bulkDaysOfWeek.length === 0) {
+        toast('กรุณาเลือกวันในสัปดาห์อย่างน้อย 1 วัน');
+        return;
+      }
+      const createEl = document.getElementById('bulk-create-missing');
+      const body = {
+        clinicId: document.getElementById('bulk-clinic').value,
+        dentistId: document.getElementById('bulk-dentist').value,
+        shift: document.getElementById('bulk-shift').value,
+        startDate: document.getElementById('bulk-start').value,
+        endDate: document.getElementById('bulk-end').value,
+        daysOfWeek: state.bulkDaysOfWeek.slice(),
+        createMissingSlots: createEl ? createEl.checked : false
+      };
+      const res = await fetch('/api/staff/slots/assign-dentist', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      toast(data.message || data.error || 'บันทึกเวรทันตแพทย์เรียบร้อยแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function assignSlotDentist(slotId, dentistId) {
+      const res = await fetch('/api/staff/slots/assign-dentist', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slotId: slotId, dentistId: dentistId })
+      });
+      const data = await res.json();
+      toast(data.message || 'เปลี่ยนทันตแพทย์ประจำรอบเวลาแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function createClinic(e) {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById('new-clinic-name').value,
+        code: document.getElementById('new-clinic-code').value,
+        mophClinicCode: document.getElementById('new-clinic-moph').value,
+        description: document.getElementById('new-clinic-desc').value,
+        autoGenerateSlots: document.getElementById('new-clinic-autoslots').checked,
+        defaultDentistId: document.getElementById('new-clinic-dentist').value,
+        maxQuota: parseInt(document.getElementById('new-clinic-quota').value, 10) || 4
+      };
+      const res = await fetch('/api/staff/clinics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || 'ตั้งคลินิกไม่สำเร็จ'); return; }
+      toast(data.message || 'ตั้งคลินิกใหม่เรียบร้อยแล้ว');
+      state.staffSelectedClinicId = data.id || '';
+      state.staffShowNewClinicForm = false;
+      await loadStaffData();
+      render();
+    }
+
+    async function saveClinicInfo(e, clinicId) {
+      e.preventDefault();
+      const body = {
+        id: clinicId,
+        name: document.getElementById('edit-clinic-name').value,
+        code: document.getElementById('edit-clinic-code').value,
+        mophClinicCode: document.getElementById('edit-clinic-moph').value,
+        description: document.getElementById('edit-clinic-desc').value
+      };
+      const res = await fetch('/api/staff/clinics', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      toast(data.message || data.error || 'บันทึกข้อมูลคลินิกแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function toggleClinicActive(clinicId, nextActive) {
+      const res = await fetch('/api/staff/clinics', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: clinicId, isActive: nextActive })
+      });
+      const data = await res.json();
+      toast(data.message || 'อัปเดตสถานะคลินิกแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function createService(e, clinicId) {
+      e.preventDefault();
+      const body = {
+        clinicId: clinicId,
+        name: document.getElementById('new-srv-name').value,
+        durationMinutes: parseInt(document.getElementById('new-srv-dur').value, 10) || 30,
+        priceUc: document.getElementById('new-srv-uc').value,
+        priceCscd: document.getElementById('new-srv-cscd').value,
+        priceSso: document.getElementById('new-srv-sso').value
+      };
+      const res = await fetch('/api/staff/services', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || 'เพิ่มหัตถการไม่สำเร็จ'); return; }
+      toast(data.message || 'เพิ่มหัตถการเรียบร้อยแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function saveServiceRow(srvId) {
+      const name = document.getElementById('srv-name-' + srvId).value;
+      const durationMinutes = parseInt(document.getElementById('srv-dur-' + srvId).value, 10) || 30;
+      const res = await fetch('/api/staff/services', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: srvId, name: name, durationMinutes: durationMinutes })
+      });
+      const data = await res.json();
+      toast(data.message || data.error || 'บันทึกหัตถการแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function toggleServiceActive(srvId, nextActive) {
+      const res = await fetch('/api/staff/services', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: srvId, isActive: nextActive })
+      });
+      const data = await res.json();
+      toast(data.message || 'อัปเดตสถานะหัตถการแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function saveServicePrices(e) {
+      e.preventDefault();
+      const svcs = (state.staffDash && state.staffDash.services) || [];
+      const items = svcs.map(function(s) {
+        const elUc = document.getElementById('puc_' + s.id);
+        const elCscd = document.getElementById('pcscd_' + s.id);
+        const elSso = document.getElementById('psso_' + s.id);
+        if (!elUc || !elCscd || !elSso) return null;
+        return { id: s.id, priceUc: elUc.value, priceCscd: elCscd.value, priceSso: elSso.value };
+      }).filter(Boolean);
+      const res = await fetch('/api/staff/services/prices', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: items })
+      });
+      const data = await res.json();
+      toast(data.message || 'บันทึกอัตราค่าบริการเรียบร้อยแล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function saveSheetConfig(e) {
+      e.preventDefault();
+      const urlVal = document.getElementById('sheet-webhook-url').value;
+      const r = await safeFetch('/api/staff/sheets/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ googleSheetWebhookUrl: urlVal })
+      });
+      toast(r.data.message || r.data.error || 'บันทึกแล้ว', r.ok ? 'ok' : 'error');
+      await loadStaffData();
+      render();
+    }
+
+    async function testSheetSync() {
+      const dt = (document.getElementById('sheet-test-date') && document.getElementById('sheet-test-date').value) || '2027-01-04';
+      toast('กำลังส่งข้อมูลทดสอบเข้า Google Sheet...');
+      const r = await safeFetch('/api/staff/sheets/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: dt })
+      });
+      toast(r.data.message || r.data.error || 'ทดสอบเสร็จสิ้น', r.ok ? 'ok' : 'error');
+    }
+
+    async function toggleAutoSheetSync(nextVal) {
+      const r = await safeFetch('/api/staff/sheets/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sheetAutoSync: nextVal })
+      });
+      toast(r.data.message || r.data.error || 'อัปเดตสถานะซิงค์อัตโนมัติแล้ว', r.ok ? 'ok' : 'error');
+      await loadStaffData();
+      render();
+    }
+
+    async function syncAllToSheet() {
+      if (!confirm('ยืนยันซิงค์รายการนัดหมาย Active ทั้งหมดลง Google Sheet?')) return;
+      toast('กำลังซิงค์ข้อมูลลง Google Sheet...');
+      const r = await safeFetch('/api/staff/sheets/sync-all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }, 60000);
+      toast(r.data.message || r.data.error || 'ซิงค์เสร็จสิ้น', r.ok ? 'ok' : 'error');
+    }
+
+    async function saveMophConfig(e) {
+      e.preventDefault();
+      const body = {
+        hcode: document.getElementById('moph-hcode').value,
+        mophMode: document.getElementById('moph-mode').value,
+        mophApiBaseUrl: document.getElementById('moph-url').value,
+        mophPushPath: document.getElementById('moph-push').value,
+        mophPullPath: document.getElementById('moph-pull').value,
+        mophApiToken: document.getElementById('moph-token').value
+      };
+      const res = await fetch('/api/staff/moph/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      toast(data.message || 'บันทึกการตั้งค่า MOPH แล้ว');
+      await loadStaffData();
+      render();
+    }
+
+    async function mophAction(action) {
+      const res = await fetch('/api/staff/moph/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: action })
+      });
+      const data = await res.json();
+      toast(data.message || data.error || (action === 'PULL' ? 'Pull นัดจาก MOPH สำเร็จ นำเข้า ' + data.imported + ' รายการ' : 'ซิงค์ MOPH สำเร็จ'));
+      await loadStaffData();
+      render();
+    }
+
+    async function triggerReminders() {
+      const res = await fetch('/api/cron/reminders', { method: 'POST' });
+      const data = await res.json();
+      toast('ส่งแจ้งเตือนนัดวันพรุ่งนี้แล้ว ' + data.sentCount + ' รายการ');
+      await loadStaffData();
+      render();
+    }
+
+    function openCard(id) {
+      state.selectedCard = state.myAppointments.find(function(x){ return x.id === id; });
+      state.liffTab = 'card';
+      render();
+    }
+
+    function onClinicChange(val) {
+      state.draft.clinicId = val;
+      const c = state.clinics.find(function(x){ return x.id === val; });
+      state.draft.serviceId = (c && c.services[0]) ? c.services[0].id : '';
+      state.draft.slotId = '';
+      state.selectedDate = '';
+      loadLiffData().then(render);
+    }
+
+    function renderHome() {
+      return '<div class="min-h-screen bg-gradient-to-br from-emerald-50 via-white to-teal-50 py-14 px-5">' +
+        '<div class="max-w-5xl mx-auto">' +
+          '<div class="text-center mb-12">' +
+            '<span class="inline-block px-4 py-1.5 rounded-full bg-emerald-100 text-emerald-900 text-sm font-semibold mb-4">โรงพยาบาลโชคชัย (HCODE 10876) • LINE OA @615bscwo</span>' +
+            '<h1 class="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight">CHOKCHAI DENT — ระบบนัดหมายทันตกรรมออนไลน์</h1>' +
+            '<p class="mt-3 text-base sm:text-lg text-slate-600">แบ่งส่วนการใช้งานชัดเจนระหว่าง <b>ฝั่งคนนัด (LINE LIFF)</b> และ <b>ฝั่งผู้นัด (Staff Portal)</b> เชื่อมต่อ MOPH Appointment</p>' +
+          '</div>' +
+          '<div class="grid md:grid-cols-2 gap-8">' +
+            '<div onclick="go(\'liff\')" class="cursor-pointer bg-white rounded-3xl border-2 border-slate-200 p-8 shadow-sm hover:border-emerald-500 hover:shadow-xl transition flex flex-col justify-between">' +
+              '<div>' +
+                '<div class="text-sm font-bold text-emerald-800 bg-emerald-100 inline-block px-3.5 py-1 rounded-full mb-4">LINE LIFF (สำหรับผู้รับบริการ)</div>' +
+                '<h2 class="text-2xl font-bold text-slate-900">ฝั่งคนนัด (จองคิว & ดูราคา)</h2>' +
+                '<p class="text-base text-slate-600 mt-3 leading-relaxed">เลือกวันจากปฏิทิน เลือกเวลาและทันตแพทย์ ดูอัตราค่าบริการ 3 สิทธิ์ รับบัตรนัดและแจ้งเตือนผ่าน LINE ทันที</p>' +
+              '</div>' +
+              '<div class="mt-8 py-3.5 px-5 rounded-2xl bg-[#06C755] text-white text-center font-bold text-base">เข้าสู่หน้าจองนัด (ฝั่งคนนัด) →</div>' +
+            '</div>' +
+            '<div onclick="go(\'staff\')" class="cursor-pointer bg-white rounded-3xl border-2 border-slate-200 p-8 shadow-sm hover:border-teal-600 hover:shadow-xl transition flex flex-col justify-between">' +
+              '<div>' +
+                '<div class="text-sm font-bold text-teal-800 bg-teal-100 inline-block px-3.5 py-1 rounded-full mb-4">Staff Portal + Provider ID</div>' +
+                '<h2 class="text-2xl font-bold text-slate-900">ฝั่งผู้นัด (เจ้าหน้าที่ / ทันตแพทย์)</h2>' +
+                '<p class="text-base text-slate-600 mt-3 leading-relaxed">ดูตารางนัดรวมรายวัน ปรับทันตแพทย์ประจำคลินิก แก้ไขราคา 3 สิทธิ์ เช็กอิน และเชื่อมต่อ MOPH Open API</p>' +
+              '</div>' +
+              '<div class="mt-8 py-3.5 px-5 rounded-2xl bg-teal-700 text-white text-center font-bold text-base">เข้าสู่ระบบเจ้าหน้าที่ (ฝั่งผู้นัด) →</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderBookingCalendar() {
+      const clinic = state.clinics.find(function(c){ return c.id === state.draft.clinicId; }) || state.clinics[0];
+      const isGeneralClinic = clinic && (clinic.id === 'c_gen' || clinic.code === 'DENT-GEN' || (clinic.name && clinic.name.includes('ทั่วไป')));
+
+      const availByDate = {};
+      state.slots.forEach(function(s) {
+        if (!availByDate[s.date]) availByDate[s.date] = 0;
+        availByDate[s.date] += (s.availableQuota || 0);
+      });
+
+      const y = state.calYear;
+      const m = state.calMonth;
+      const firstDow = new Date(y, m, 1).getDay();
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+
+      const dayHeaders = ['อา','จ','อ','พ','พฤ','ศ','ส'].map(function(d, i) {
+        return '<div class="text-center text-sm font-bold py-1.5 ' + (i === 0 ? 'text-rose-500' : 'text-slate-600') + '">' + d + '</div>';
+      }).join('');
+
+      let cells = '';
+      for (let i = 0; i < firstDow; i++) cells += '<div class="h-14"></div>';
+      for (let day = 1; day <= daysInMonth; day++) {
+        const ds = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+        const avail = availByDate[ds] || 0;
+        const isSelected = state.selectedDate === ds;
+        if (avail > 0) {
+          cells += '<button type="button" onclick="selectCalendarDate(\'' + ds + '\')" class="h-14 rounded-2xl flex flex-col items-center justify-center transition border-2 ' +
+            (isSelected ? 'bg-[#0F8A73] text-white border-[#0D7A66] shadow-md' : 'bg-[#ECFDF7] hover:bg-[#D5F6EB] text-slate-900 border-[#BFEAD9]') + '">' +
+            '<span class="text-base font-bold leading-none">' + day + '</span>' +
+            '<span class="text-[11px] mt-1 font-semibold ' + (isSelected ? 'text-emerald-100' : 'text-[#0F766E]') + '">ว่าง ' + avail + '</span>' +
+          '</button>';
+        } else {
+          cells += '<div class="h-14 rounded-2xl flex flex-col items-center justify-center bg-slate-50 text-slate-300 border border-slate-100">' +
+            '<span class="text-base font-medium leading-none">' + day + '</span><span class="text-[10px] mt-1">-</span>' +
+          '</div>';
+        }
+      }
+
+      const daySlots = state.slots.filter(function(s){ return s.date === state.selectedDate; });
+      const morningSlots = daySlots.filter(function(s){ return (s.startTime || '') < '12:00'; });
+      const afternoonSlots = daySlots.filter(function(s){ return (s.startTime || '') >= '12:00'; });
+
+      const renderSlotBtn = function(s) {
+        const full = s.availableQuota <= 0;
+        const active = s.id === state.draft.slotId;
+        const docLabel = 'ไม่ระบุทันตแพทย์';
+        return '<button type="button" ' + (full ? 'disabled' : '') + ' onclick="state.draft.slotId=\'' + s.id + '\';render()" class="p-3.5 rounded-2xl border-2 text-left transition ' +
+          (full
+            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+            : active
+              ? 'bg-[#0F8A73] text-white border-[#0D7A66] shadow-md'
+              : 'bg-white border-slate-200 hover:border-[#0F8A73] hover:bg-[#F4FBF8]') + '">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<span class="font-bold text-base ' + (active ? 'text-white' : 'text-slate-900') + '">' + s.startTime + ' – ' + s.endTime + ' น.</span>' +
+            '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold ' +
+              (full ? 'bg-rose-100 text-rose-700' : active ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800') + '">' +
+              (full ? 'เต็มแล้ว' : 'ว่าง ' + s.availableQuota + '/' + s.maxQuota) +
+            '</span>' +
+          '</div>' +
+          '<div class="text-xs mt-1 font-medium ' + (active ? 'text-emerald-100' : 'text-teal-800') + '">' + docLabel + '</div>' +
+        '</button>';
+      };
+
+      let slotCards = '';
+      if (!state.selectedDate) {
+        slotCards = '<div class="text-sm text-slate-400 text-center py-5 rounded-2xl border border-dashed border-slate-200 bg-slate-50">กรุณาเลือกวันที่สีเขียวบนปฏิทินก่อนครับ</div>';
+      } else if (daySlots.length === 0) {
+        slotCards = '<div class="text-sm text-slate-400 text-center py-5 rounded-2xl border border-dashed border-slate-200 bg-slate-50">ไม่มีรอบเวลานัดในวันที่เลือก</div>';
+      } else {
+        if (morningSlots.length > 0) {
+          slotCards += '<div class="space-y-2"><div class="text-xs font-bold text-[#0F766E] flex items-center gap-1.5"><span>ช่วงเช้า (ก่อน 12:00 น.)</span><span class="px-2 py-0.5 rounded-full bg-[#E6F6F2] text-[#0D7A66]">' + morningSlots.filter(function(x){return x.availableQuota>0;}).length + ' รอบว่าง</span></div><div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">' + morningSlots.map(renderSlotBtn).join('') + '</div></div>';
+        }
+        if (afternoonSlots.length > 0) {
+          slotCards += '<div class="space-y-2 mt-3"><div class="text-xs font-bold text-amber-800 flex items-center gap-1.5"><span>ช่วงบ่าย (ตั้งแต่ 12:00 น.)</span><span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">' + afternoonSlots.filter(function(x){return x.availableQuota>0;}).length + ' รอบว่าง</span></div><div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">' + afternoonSlots.map(renderSlotBtn).join('') + '</div></div>';
+        }
+      }
+
+      // Locked to unspecified dentist for now
+      state.draft.anyDentist = true;
+      state.draft.dentistId = '';
+      const dentistPrefHtml = '<div class="rounded-2xl border border-[#CBE4DC] bg-[#F4FBF8] px-4 py-3 text-sm text-[#0D7A66]">' +
+        '<span class="font-bold">ทันตแพทย์:</span> ไม่ระบุทันตแพทย์' +
+      '</div>';
+
+      const chosenSlot = daySlots.find(function(s){ return s.id === state.draft.slotId; });
+      const chosenSummary = chosenSlot
+        ? '<div class="rounded-2xl bg-[#ECFDF7] border border-[#BDE5DA] px-4 py-3 text-sm text-[#0D7A66] flex flex-wrap items-center justify-between gap-2">' +
+            '<div><span class="font-bold">รอบที่เลือก:</span> ' + fmtDate(chosenSlot.date) + ' • <b>' + chosenSlot.startTime + '–' + chosenSlot.endTime + ' น.</b></div>' +
+            '<div class="text-xs font-bold">' + 'ไม่ระบุทันตแพทย์' + '</div>' +
+          '</div>'
+        : '';
+
+      return '<div class="space-y-4">' +
+        dentistPrefHtml +
+        '<div>' +
+          '<label class="text-sm font-bold text-slate-700 block mb-2">3. เลือกวันที่ต้องการจองจากปฏิทิน</label>' +
+          '<div class="rounded-2xl border-2 border-slate-200 bg-white p-3.5">' +
+            '<div class="flex items-center justify-between mb-3">' +
+              '<button type="button" onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-sm font-bold text-slate-700">‹ เดือนก่อน</button>' +
+              '<div class="font-bold text-base text-slate-900">' + THAI_MONTHS_FULL[m] + ' ' + (y + 543) + '</div>' +
+              '<button type="button" onclick="changeCalendarMonth(1)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-sm font-bold text-slate-700">เดือนถัดไป ›</button>' +
+            '</div>' +
+            '<div class="grid grid-cols-7 gap-1.5 mb-1">' + dayHeaders + '</div>' +
+            '<div class="grid grid-cols-7 gap-1.5">' + cells + '</div>' +
+            '<div class="mt-3 flex items-center gap-4 text-xs text-slate-500">' +
+              '<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-[#ECFDF7] border border-[#0F8A73]"></span> วันที่เปิดรับจอง</span>' +
+              '<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-[#0F8A73]"></span> วันที่เลือก</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div>' +
+          '<label class="text-sm font-bold text-slate-700 block mb-2">4. เลือกช่วงเวลาที่ว่าง' + (state.selectedDate ? ' (' + fmtDate(state.selectedDate) + ')' : '') + '</label>' +
+          slotCards +
+        '</div>' +
+        chosenSummary +
+      '</div>';
+    }
+    function renderLiffPrices() {
+      const seen = {};
+      const list = [];
+      state.clinics.forEach(function(c) {
+        (c.services || []).forEach(function(s) {
+          if (!seen[s.name]) { seen[s.name] = true; list.push({ clinicId: c.id, clinicName: c.name, s: s }); }
+        });
+      });
+
+      const rightBtns = [['ALL','แสดงทั้ง 3 สิทธิ์'],['UC','บัตรทอง (UC)'],['CSCD','จ่ายตรง (CSCD)'],['SSO','ประกันสังคม (SSO)']].map(function(pair) {
+        const active = state.priceRightFilter === pair[0];
+        return '<button onclick="state.priceRightFilter=\'' + pair[0] + '\';render()" class="px-3.5 py-2 rounded-xl text-sm font-bold transition ' + (active ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-700') + '">' + pair[1] + '</button>';
+      }).join('');
+
+      const cards = list.map(function(item) {
+        const s = item.s;
+        const showAll = state.priceRightFilter === 'ALL';
+        return '<div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">' +
+          '<div class="flex items-start justify-between gap-2">' +
+            '<div><div class="font-bold text-base text-slate-900">' + s.name + '</div><div class="text-xs text-slate-500">เวลาประมาณ ' + (s.durationMinutes || 30) + ' นาที</div></div>' +
+            '<button onclick="bookServiceFromPrice(\'' + item.clinicId + '\',\'' + s.id + '\')" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shrink-0">จอง</button>' +
+          '</div>' +
+          '<div class="grid grid-cols-1 gap-2 text-sm">' +
+            ((showAll || state.priceRightFilter === 'UC') ? '<div class="flex justify-between items-center gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200"><span class="font-bold text-amber-900">บัตรทอง (UC)</span><span class="font-semibold text-slate-900 text-right">' + (s.priceUc || 'ฟรี (ตามสิทธิ์)') + '</span></div>' : '') +
+            ((showAll || state.priceRightFilter === 'CSCD') ? '<div class="flex justify-between items-center gap-2 px-3 py-2 rounded-xl bg-sky-50 border border-sky-200"><span class="font-bold text-sky-900">จ่ายตรง (CSCD)</span><span class="font-semibold text-slate-900 text-right">' + (s.priceCscd || 'เบิกได้ตามสิทธิ์') + '</span></div>' : '') +
+            ((showAll || state.priceRightFilter === 'SSO') ? '<div class="flex justify-between items-center gap-2 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200"><span class="font-bold text-indigo-900">ประกันสังคม (SSO)</span><span class="font-semibold text-slate-900 text-right">' + (s.priceSso || 'เบิกได้ (วงเงิน 900 บ./ปี)') + '</span></div>' : '') +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      return '<div class="space-y-4"><div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3"><div class="font-bold text-lg text-slate-900">อัตราค่าบริการทันตกรรม (3 สิทธิ์การรักษา)</div><p class="text-sm text-slate-600">โรงพยาบาลโชคชัย • ราคาตัวอย่างเบื้องต้น</p><div class="flex flex-wrap gap-2">' + rightBtns + '</div></div><div class="space-y-3">' + cards + '</div></div>';
+    }
+
+    function renderLiff() {
+      const clinic = state.clinics.find(function(c){ return c.id === state.draft.clinicId; }) || state.clinics[0];
+      const cidOk = validateThaiCID(state.draft.cid);
+      const lineBanner = state.lineProfile.isDemo
+        ? '<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-sm text-amber-900"><span>โหมดทดสอบ (ยังไม่ล็อกอิน LINE)</span><button onclick="loginWithLine()" class="px-4 py-2 rounded-xl bg-[#06C755] text-white font-bold shrink-0">เข้าสู่ระบบ LINE</button></div>'
+        : '<div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 text-sm text-emerald-900 font-medium">✓ บัญชี LINE: <b>' + state.lineProfile.displayName + '</b></div>';
+
+      let body = '';
+      if (state.liffTab === 'home') {
+        const active = state.myAppointments.filter(function(a){ return a.status !== 'CANCELLED'; }).slice(0, 3);
+        const dentistChips = state.dentists.map(function(d){ return '<span class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800">' + d.fullName + '</span>'; }).join('');
+        body = lineBanner +
+        '<div class="rounded-3xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-5 shadow-md"><div class="text-sm text-emerald-100 font-medium">รหัสสถานพยาบาล ' + ((state.hospital && state.hospital.hcode) || '10876') + '</div><div class="font-bold text-2xl mt-1">' + ((state.hospital && state.hospital.hospitalName) || 'โรงพยาบาลโชคชัย') + '</div><div class="text-sm text-emerald-50 mt-1">' + ((state.hospital && state.hospital.address) || 'กลุ่มงานทันตกรรม โรงพยาบาลโชคชัย') + '</div></div>' +
+        '<div class="grid grid-cols-2 gap-3.5"><button onclick="state.liffTab=\'book\';render()" class="p-4 rounded-2xl bg-emerald-600 text-white text-left shadow-sm"><div class="font-bold text-lg">+ จองนัดใหม่</div><div class="text-sm text-emerald-100 mt-0.5">เลือกวันจากปฏิทิน</div></button><button onclick="state.liffTab=\'prices\';render()" class="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-left shadow-sm"><div class="font-bold text-lg text-amber-950">ดูราคาค่าบริการ</div><div class="text-sm text-amber-800 mt-0.5">บัตรทอง / จ่ายตรง / ปกส.</div></button></div>' +
+        '<button onclick="state.liffTab=\'my\';render()" class="w-full p-3.5 rounded-2xl bg-white border-2 border-slate-200 flex items-center justify-between shadow-sm"><span class="font-bold text-base text-slate-900">นัดหมายของฉัน (' + state.myAppointments.length + ' รายการ)</span><span class="text-sm font-bold text-emerald-700">ดูบัตรนัด →</span></button>' +
+        (dentistChips ? '<div class="space-y-2"><div class="text-sm font-bold text-slate-700">ทีมทันตแพทย์ประจำคลินิก</div><div class="flex flex-wrap gap-2">' + dentistChips + '</div></div>' : '') +
+        '<div class="space-y-3"><div class="text-base font-bold text-slate-800">นัดหมายที่กำลังจะมาถึง</div>' +
+          (active.length === 0 ? '<div class="bg-white rounded-2xl border p-6 text-base text-slate-400 text-center">ยังไม่มีรายการนัดหมาย</div>' : active.map(function(a){
+            return '<div onclick="openCard(\'' + a.id + '\')" class="cursor-pointer bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1.5"><div class="flex justify-between items-center gap-2"><span class="font-mono text-sm font-bold text-emerald-700">' + a.bookingCode + '</span>' + badgeStatus(a.status) + '</div><div class="font-bold text-base text-slate-900">' + a.serviceName + '</div><div class="text-sm text-slate-700 font-medium">' + fmtDate(a.appointmentDate) + ' • ' + a.startTime + '-' + a.endTime + ' น.</div>' + (a.dentistName ? '<div class="text-sm text-teal-700 font-medium">' + a.dentistName + '</div>' : '') + '</div>';
+          }).join('')) +
+        '</div>';
+      } else if (state.liffTab === 'prices') {
+        body = lineBanner + renderLiffPrices();
+      } else if (state.liffTab === 'book') {
+        const clinicOpts = state.clinics.map(function(c){ return '<option value="' + c.id + '"' + (c.id === state.draft.clinicId ? ' selected' : '') + '>' + c.name + '</option>'; }).join('');
+        const srvOpts = ((clinic && clinic.services) || []).map(function(s){ return '<option value="' + s.id + '"' + (s.id === state.draft.serviceId ? ' selected' : '') + '>' + s.name + '</option>'; }).join('');
+        const rightOpts = HEALTH_RIGHTS.map(function(r){ return '<option value="' + r + '"' + (r === state.draft.healthRight ? ' selected' : '') + '>' + r + '</option>'; }).join('');
+
+        body = lineBanner + '<form onsubmit="handleBook(event)" class="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-4">' +
+          '<div class="flex items-center justify-between gap-2"><div class="font-bold text-lg text-slate-900">จองนัดทันตกรรม</div><button type="button" onclick="state.liffTab=\'prices\';render()" class="text-sm font-bold text-amber-800 underline">ดูราคา 3 สิทธิ์</button></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">1. คลินิกทันตกรรม</label><select onchange="onClinicChange(this.value)" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 bg-white text-base">' + clinicOpts + '</select></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">2. หัตถการ / บริการ</label><select onchange="state.draft.serviceId=this.value" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 bg-white text-base">' + srvOpts + '</select></div>' +
+          renderBookingCalendar() +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">5. สิทธิ์การรักษา *</label><select onchange="state.draft.healthRight=this.value" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 bg-white text-base font-medium">' + rightOpts + '</select></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">6. เลขบัตรประชาชน 13 หลัก *</label><input id="book-cid-input" type="tel" value="' + state.draft.cid + '" maxlength="13" inputmode="numeric" pattern="[0-9]*" autocomplete="off" oninput="onCidInput(this)" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-[#0F8A73] focus:outline-none text-base font-mono tracking-wider" required /><div id="cid-status" class="text-sm font-medium mt-1 ' + (cidOk ? 'text-emerald-700' : 'text-rose-600') + '">' + (cidOk ? '✓ เลขบัตรประชาชนถูกต้อง' : (state.draft.cid.length < 13 ? 'กรุณากรอกให้ครบ 13 หลัก (' + state.draft.cid.length + '/13)' : '✕ เลขบัตรประชาชนไม่ถูกต้อง')) + '</div></div>' +
+          '<div class="rounded-2xl bg-[#F4FBF8] border border-[#D4ECE4] px-4 py-3 flex items-center justify-between gap-2 text-sm"><span class="font-bold text-slate-600">ชื่อบัญชี LINE (เก็บแยกอัตโนมัติ)</span><span class="font-bold text-[#0D7A66] truncate max-w-[60%]">' + (state.lineProfile.displayName || '-') + '</span></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">7. ชื่อ–นามสกุลจริง (ตามบัตรประชาชน) *</label><input value="' + state.draft.fullName + '" oninput="state.draft.fullName=this.value" placeholder="เช่น นายสมชาย ใจดี" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-[#0F8A73] focus:outline-none text-base" required /><div class="text-xs text-slate-500 mt-1">กรุณากรอกชื่อ-นามสกุลจริง ไม่ใช่ชื่อเล่นใน LINE</div></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">8. เบอร์โทรศัพท์ *</label><input value="' + state.draft.phone + '" type="tel" inputmode="tel" placeholder="เช่น 0812345678" oninput="state.draft.phone=this.value" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-[#0F8A73] focus:outline-none text-base" required /></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">อาการเบื้องต้น (ถ้ามี)</label><input value="' + state.draft.symptoms + '" oninput="state.draft.symptoms=this.value" placeholder="เช่น ปวดฟัน, ขูดหินปูน..." class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 text-base" /></div>' +
+          '<button id="book-submit-btn" type="submit" ' + (cidOk && state.draft.slotId ? '' : 'disabled') + ' class="w-full py-4 rounded-2xl bg-[#06C755] hover:bg-[#05a847] disabled:opacity-50 text-white font-bold text-lg shadow-md">ยืนยันการนัดหมายทันที</button>' +
+        '</form>';
+      } else if (state.liffTab === 'my') {
+        body = lineBanner + '<div class="space-y-3">' + (state.myAppointments.length === 0 ? '<div class="bg-white rounded-2xl border p-8 text-center text-base text-slate-400">ยังไม่มีรายการนัดหมาย</div>' : state.myAppointments.map(function(a){
+          return '<div onclick="openCard(\'' + a.id + '\')" class="cursor-pointer bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1.5"><div class="flex justify-between items-center"><span class="font-mono text-sm font-bold text-emerald-700">' + a.bookingCode + '</span>' + badgeStatus(a.status) + '</div><div class="font-bold text-base text-slate-900">' + a.serviceName + '</div><div class="text-sm text-slate-700 font-medium">' + fmtDate(a.appointmentDate) + ' • ' + a.startTime + '-' + a.endTime + ' น.</div><div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-semibold">' + (a.healthRight || '-') + '</span>' + (a.dentistName ? '<span class="text-teal-700 font-medium">' + a.dentistName + '</span>' : '') + '</div></div>';
+        }).join('')) + '</div>';
+      } else if (state.liffTab === 'card' && state.selectedCard) {
+        const a = state.selectedCard;
+        body = '<button onclick="state.liffTab=\'my\';render()" class="text-base text-emerald-700 font-bold">← กลับหน้านัดหมายของฉัน</button>' +
+          '<div class="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-md">' +
+            '<div class="bg-emerald-700 text-white p-5"><div class="flex justify-between items-center text-sm text-emerald-100"><span>บัตรนัดดิจิทัล — โรงพยาบาลโชคชัย</span>' + badgeStatus(a.status) + '</div><div class="flex items-center justify-between gap-2 mt-2"><div class="text-2xl font-bold font-mono">' + a.bookingCode + '</div><button type="button" onclick="copyText(\'' + a.bookingCode + '\',\'รหัสนัด\')" class="px-3 py-1 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold">คัดลอกรหัส</button></div></div>' +
+            '<div class="p-5 space-y-3 text-base">' +
+              '<div class="flex justify-between gap-2"><span class="text-slate-500">วันที่-เวลา</span><span class="font-bold text-emerald-800 text-right">' + fmtDate(a.appointmentDate) + ' • ' + a.startTime + '-' + a.endTime + ' น.</span></div>' +
+              '<div class="flex justify-between gap-2"><span class="text-slate-500">คลินิก</span><span class="text-right">' + a.clinicName + '</span></div>' +
+              '<div class="flex justify-between gap-2"><span class="text-slate-500">หัตถการ</span><span class="font-bold text-right">' + a.serviceName + '</span></div>' +
+              '<div class="flex justify-between gap-2"><span class="text-slate-500">ทันตแพทย์</span><span class="font-bold text-teal-700 text-right">' + (a.dentistName || 'ทันตแพทย์ประจำเวร') + '</span></div>' +
+              '<div class="flex justify-between gap-2"><span class="text-slate-500">ชื่อ-นามสกุลจริง</span><span class="font-bold text-right">' + a.patientName + '</span></div>' +
+              (a.lineDisplayName ? '<div class="flex justify-between gap-2"><span class="text-slate-500">ชื่อบัญชี LINE</span><span class="font-semibold text-[#06C755] text-right">' + a.lineDisplayName + '</span></div>' : '') +
+              '<div class="flex justify-between gap-2"><span class="text-slate-500">สิทธิ์การรักษา</span><span class="font-bold text-indigo-800 text-right">' + (a.healthRight || '-') + '</span></div>' +
+              '<div class="flex justify-between gap-2"><span class="text-slate-500">เลขบัตร</span><span class="font-mono">' + maskCID(a.cid) + '</span></div>' +
+              '<div class="flex justify-between gap-2"><span class="text-slate-500">MOPH ID</span><span class="font-mono text-sm text-emerald-700">' + (a.mophAppointmentId || '-') + '</span></div>' +
+              ((a.status === 'CONFIRMED' || a.status === 'RESCHEDULED') ? '<button onclick="patchAppt(\'' + a.id + '\',\'CANCELLED\',\'ผู้ป่วยยกเลิกผ่าน LINE LIFF\')" class="w-full mt-3 py-3.5 rounded-2xl bg-rose-50 text-rose-700 border-2 border-rose-200 font-bold text-base">ยกเลิกนัดหมายนี้</button>' : '') +
+            '</div>' +
+          '</div>';
+      }
+
+      return '<div class="min-h-screen bg-slate-100 flex justify-center"><div class="w-full max-w-lg bg-slate-50 min-h-screen shadow-xl flex flex-col"><header class="bg-emerald-700 text-white px-4 py-4 flex items-center justify-between"><div class="flex items-center gap-3"><button type="button" onclick="state.liffTab=\'home\';render()" class="w-10 h-10 rounded-xl bg-white p-0.5 shadow-sm shrink-0 overflow-hidden"><img src="/icon.png" alt="Chokchai Dent Booking" class="w-full h-full object-cover rounded-[10px]" /></button><div><div class="font-bold text-base">Chokchai Dent Booking</div><div class="text-xs text-emerald-100">โรงพยาบาลโชคชัย • HCODE 10876</div></div></div><div class="text-sm font-medium truncate max-w-[120px]">' + state.lineProfile.displayName + '</div></header><div class="grid grid-cols-4 bg-white border-b text-sm sm:text-base font-bold"><button onclick="state.liffTab=\'home\';render()" class="py-3.5 border-b-4 ' + (state.liffTab === 'home' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500') + '">หน้าหลัก</button><button onclick="state.liffTab=\'book\';render()" class="py-3.5 border-b-4 ' + (state.liffTab === 'book' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500') + '">จองนัด</button><button onclick="state.liffTab=\'prices\';render()" class="py-3.5 border-b-4 ' + (state.liffTab === 'prices' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500') + '">ค่าบริการ</button><button onclick="state.liffTab=\'my\';render()" class="py-3.5 border-b-4 ' + (state.liffTab === 'my' || state.liffTab === 'card' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500') + '">นัดของฉัน</button></div><main class="p-4 sm:p-5 space-y-4 flex-1">' + body + '</main></div></div>';
+    }
+
+    function renderStaffDaily(d) {
+      const dentists = d.dentists || [];
+      const allAppts = d.appointments || [];
+      const todayStr = d.today || new Date().toISOString().slice(0, 10);
+      if (!state.staffCalSelectedDate) state.staffCalSelectedDate = todayStr;
+      const todayActiveCount = allAppts.filter(function(a){ return a.appointmentDate === todayStr && a.status !== 'CANCELLED'; }).length;
+
+      const rawAppts = allAppts.filter(function(a) {
+        if (!state.staffIncludeCancelled && a.status === 'CANCELLED') return false;
+        if (state.staffDentistFilter !== 'ALL' && a.dentistId !== state.staffDentistFilter) return false;
+        return true;
+      });
+
+      const dateMap = {};
+      (d.slotDates || []).forEach(function(sd) {
+        dateMap[sd.date] = { date: sd.date, totalQuota: sd.totalQuota || 0, totalBooked: sd.totalBooked || 0, items: [] };
+      });
+      rawAppts.forEach(function(a) {
+        if (!dateMap[a.appointmentDate]) dateMap[a.appointmentDate] = { date: a.appointmentDate, totalQuota: 0, totalBooked: 0, items: [] };
+        dateMap[a.appointmentDate].items.push(a);
+      });
+
+      const filterBtns = '<option value="ALL">ทันตแพทย์ทุกท่าน (' + dentists.length + ' ท่าน)</option>' + dentists.map(function(doc){
+        return '<option value="' + doc.id + '"' + (state.staffDentistFilter === doc.id ? ' selected' : '') + '>' + doc.fullName + '</option>';
+      }).join('');
+
+      // 4-Card KPI Strip (MOPH Soft Mint Aesthetic)
+      const kpiStrip = '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">' +
+        '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-4 shadow-sm">' +
+          '<div class="text-xs font-bold text-[#0F8A73]">นัดหมายวันนี้</div>' +
+          '<div class="text-3xl font-bold text-slate-900 mt-1">' + todayActiveCount + ' <span class="text-sm font-medium text-slate-500">คน</span></div>' +
+          '<div class="text-xs text-slate-500 mt-1">' + fmtDate(todayStr) + '</div>' +
+        '</div>' +
+        '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-4 shadow-sm">' +
+          '<div class="text-xs font-bold text-slate-500">นัด Active ทั้งหมด</div>' +
+          '<div class="text-3xl font-bold text-slate-900 mt-1">' + (d.metrics.totalActive || 0) + ' <span class="text-sm font-medium text-slate-500">คน</span></div>' +
+          '<div class="text-xs text-slate-500 mt-1">LINE ' + (d.metrics.lineCount || 0) + ' • MOPH ' + (d.metrics.mophCount || 0) + '</div>' +
+        '</div>' +
+        '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-4 shadow-sm">' +
+          '<div class="text-xs font-bold text-sky-700">เช็กอิน / เสร็จสิ้น</div>' +
+          '<div class="text-3xl font-bold text-sky-700 mt-1">' + (d.metrics.checkedIn || 0) + ' <span class="text-sm font-medium text-slate-500">คน</span></div>' +
+          '<div class="text-xs text-slate-500 mt-1">ทันตแพทย์เปิดรับ ' + dentists.length + ' ท่าน</div>' +
+        '</div>' +
+        '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-4 shadow-sm">' +
+          '<div class="text-xs font-bold text-teal-700">สถานะระบบ</div>' +
+          '<div class="text-xl font-bold text-[#0F766E] mt-1.5">HCODE ' + ((d.hospital && d.hospital.hcode) || '10876') + '</div>' +
+          '<div class="flex flex-wrap gap-1.5 mt-1.5 text-xs font-bold">' +
+            '<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">LINE ' + ((d.hospital && d.hospital.lineMode) || 'LIVE') + '</span>' +
+            ((d.hospital && d.hospital.mophMode === 'LIVE' && d.hospital.hasMophToken) ? '<span class="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">MOPH LIVE</span>' : '<span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">MOPH: ยังไม่เปิดใช้งาน</span>') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+      // Top Control Bar: View Toggle (Calendar vs Table) + Dentist Filter
+      const viewToggle = '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">' +
+        '<div class="inline-flex items-center p-1 rounded-xl bg-[#EEF7F4] border border-[#D4ECE4]">' +
+          '<button type="button" onclick="state.staffViewMode=\'calendar\';render()" class="px-4 py-2 rounded-lg text-sm font-bold transition ' + (state.staffViewMode === 'calendar' ? 'bg-[#0F8A73] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900') + '">มุมมองปฏิทิน</button>' +
+          '<button type="button" onclick="state.staffViewMode=\'table\';render()" class="px-4 py-2 rounded-lg text-sm font-bold transition ' + (state.staffViewMode === 'table' ? 'bg-[#0F8A73] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900') + '">มุมมองตารางรวม</button>' +
+        '</div>' +
+        '<div class="flex flex-wrap items-center gap-2.5 text-sm">' +
+          '<select onchange="state.staffDentistFilter=this.value;render()" class="px-3.5 py-2 rounded-xl border border-[#CBE4DC] bg-white font-semibold text-slate-800">' + filterBtns + '</select>' +
+          '<label class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#D8ECE5] bg-[#F7FCFA] cursor-pointer font-medium text-slate-700"><input type="checkbox" class="w-4 h-4 accent-[#0F8A73]" ' + (state.staffIncludeCancelled ? 'checked' : '') + ' onchange="state.staffIncludeCancelled=this.checked;render()" /> รวมนัดที่ยกเลิก</label>' +
+        '</div>' +
+      '</div>';
+
+      // ===== MODE 1: MOPH-STYLE CALENDAR VIEW (inspired by IMG_7247 & IMG_7248) =====
+      if (state.staffViewMode === 'calendar') {
+        // 7-Day Quick Date Strip (starting from today)
+        const tp = todayStr.split('-').map(Number);
+        const todayDt = new Date(tp[0], tp[1] - 1, tp[2]);
+        let stripCards = '';
+        for (let i = 0; i < 7; i++) {
+          const dt = new Date(todayDt.getFullYear(), todayDt.getMonth(), todayDt.getDate() + i);
+          const ds = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+          const dayInfo = dateMap[ds] || { items: [] };
+          const cnt = dayInfo.items.filter(function(x){ return x.status !== 'CANCELLED'; }).length;
+          const isSel = state.staffCalSelectedDate === ds;
+          const labelTop = i === 0 ? 'วันนี้' : i === 1 ? 'พรุ่งนี้' : THAI_DAYS_FULL[dt.getDay()];
+          stripCards += '<button type="button" onclick="selectStaffCalDate(\'' + ds + '\')" class="rounded-2xl p-3 text-center transition border ' +
+            (isSel
+              ? 'bg-gradient-to-br from-[#0F8A73] to-[#059669] text-white border-[#0D7A66] shadow-md'
+              : 'bg-white hover:bg-[#F2FAF7] text-slate-800 border-[#D8ECE5]') + '">' +
+            '<div class="text-xs font-semibold ' + (isSel ? 'text-emerald-100' : 'text-slate-500') + '">' + labelTop + '</div>' +
+            '<div class="text-2xl font-bold leading-tight mt-0.5">' + dt.getDate() + '</div>' +
+            '<div class="text-xs ' + (isSel ? 'text-emerald-50' : 'text-slate-500') + '">' + THAI_MONTHS_FULL[dt.getMonth()] + '</div>' +
+            '<div class="mt-1.5"><span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ' +
+              (isSel ? 'bg-white/20 text-white' : cnt > 0 ? 'bg-[#E6F6F2] text-[#0D7A66]' : 'bg-slate-100 text-slate-400') + '">' +
+              (cnt > 0 ? cnt + ' นัด' : 'ว่าง') +
+            '</span></div>' +
+          '</button>';
+        }
+
+        // Monthly Calendar Grid (Left Panel)
+        const y = state.staffCalYear;
+        const m = state.staffCalMonth;
+        const firstDow = new Date(y, m, 1).getDay();
+        const daysInMonth = new Date(y, m + 1, 0).getDate();
+        const dowHeaders = ['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์'].map(function(name, idx) {
+          return '<div class="text-center text-xs font-bold py-2 ' + (idx === 0 ? 'text-rose-500' : 'text-slate-500') + '">' + name + '</div>';
+        }).join('');
+
+        let calCells = '';
+        for (let i = 0; i < firstDow; i++) calCells += '<div class="h-16 sm:h-[70px]"></div>';
+        for (let day = 1; day <= daysInMonth; day++) {
+          const ds = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+          const info = dateMap[ds] || { items: [], totalQuota: 0 };
+          const activeItems = info.items.filter(function(x){ return x.status !== 'CANCELLED'; });
+          const hasConfirmed = activeItems.some(function(x){ return x.status === 'CONFIRMED'; });
+          const hasChecked = activeItems.some(function(x){ return x.status === 'CHECKED_IN' || x.status === 'COMPLETED'; });
+          const hasResched = activeItems.some(function(x){ return x.status === 'RESCHEDULED'; });
+          const isToday = ds === todayStr;
+          const isSel = ds === state.staffCalSelectedDate;
+
+          let dots = '';
+          if (hasConfirmed) dots += '<span class="w-2 h-2 rounded-full ' + (isSel ? 'bg-white' : 'bg-[#0284C7]') + '"></span>';
+          if (hasChecked) dots += '<span class="w-2 h-2 rounded-full ' + (isSel ? 'bg-emerald-200' : 'bg-[#0F8A73]') + '"></span>';
+          if (hasResched) dots += '<span class="w-2 h-2 rounded-full ' + (isSel ? 'bg-amber-200' : 'bg-amber-500') + '"></span>';
+          if (isToday && !dots) dots += '<span class="w-2.5 h-2.5 rounded-full border-2 ' + (isSel ? 'border-white' : 'border-[#0F8A73]') + '"></span>';
+
+          calCells += '<button type="button" onclick="selectStaffCalDate(\'' + ds + '\')" class="h-16 sm:h-[70px] rounded-xl border p-1.5 flex flex-col items-center justify-between transition ' +
+            (isSel
+              ? 'bg-[#0F8A73] text-white border-[#0D7A66] shadow-md'
+              : activeItems.length > 0
+                ? 'bg-[#F4FBF8] hover:bg-[#E6F6F1] text-slate-900 border-[#C6E6DC]'
+                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200/80') + '">' +
+            '<span class="text-sm font-bold leading-none mt-0.5 ' + (isToday && !isSel ? 'text-[#0F8A73] underline' : '') + '">' + day + '</span>' +
+            '<div class="flex items-center justify-center gap-1 min-h-[10px]">' + dots + '</div>' +
+            '<span class="text-[10px] font-bold leading-none ' + (isSel ? 'text-emerald-100' : activeItems.length > 0 ? 'text-[#0F766E]' : 'text-slate-300') + '">' + (activeItems.length > 0 ? activeItems.length + ' คน' : (info.totalQuota > 0 ? 'เปิด' : '')) + '</span>' +
+          '</button>';
+        }
+
+        // Right Panel: Selected Day Detail & Appointments (grouped by Morning / Afternoon)
+        const selInfo = dateMap[state.staffCalSelectedDate] || { date: state.staffCalSelectedDate, totalQuota: 0, items: [] };
+        const selActive = selInfo.items.filter(function(x){ return x.status !== 'CANCELLED'; });
+        const morningAppts = selInfo.items.filter(function(a){ return (a.startTime || '') < '12:00'; });
+        const afternoonAppts = selInfo.items.filter(function(a){ return (a.startTime || '') >= '12:00'; });
+
+        const perDocSummary = dentists.map(function(doc) {
+          const cnt = selActive.filter(function(a){ return a.dentistId === doc.id; }).length;
+          return '<span class="px-2.5 py-1 rounded-xl text-xs font-bold border ' + (cnt > 0 ? 'bg-[#E6F6F2] text-[#0D7A66] border-[#BDE5DA]' : 'bg-slate-50 text-slate-400 border-slate-200') + '">' + shortDentist(doc.fullName) + ': ' + cnt + ' คน</span>';
+        }).join('');
+
+        const renderAgendaCard = function(a) {
+          let quickBtns = '';
+          if (a.status === 'CONFIRMED' || a.status === 'RESCHEDULED') {
+            quickBtns = '<button onclick="patchAppt(\'' + a.id + '\',\'CHECKED_IN\')" class="px-3 py-1.5 rounded-xl bg-[#0F8A73] hover:bg-[#0B715E] text-white text-xs font-bold shadow-sm">เช็กอิน</button>' +
+                        '<button onclick="patchAppt(\'' + a.id + '\',\'RESCHEDULED\',\'เลื่อนนัดฉุกเฉินโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button>' +
+                        '<button onclick="patchAppt(\'' + a.id + '\',\'CANCELLED\',\'ยกเลิกโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold">ยกเลิก</button>';
+          } else if (a.status === 'CHECKED_IN') {
+            quickBtns = '<button onclick="patchAppt(\'' + a.id + '\',\'COMPLETED\')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">เสร็จสิ้น</button>';
+          }
+          return '<div class="rounded-2xl bg-white border border-[#D8ECE5] border-l-4 border-l-[#0F8A73] p-3.5 shadow-sm space-y-2">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
+              '<div class="flex items-center gap-2">' + badgeStatus(a.status) + '<span class="font-mono text-xs text-slate-400">' + a.bookingCode + '</span></div>' +
+              '<span class="px-2.5 py-0.5 rounded-lg bg-[#E6F6F2] text-[#0D7A66] font-mono font-bold text-xs">เวลา ' + a.startTime + ' – ' + a.endTime + ' น.</span>' +
+            '</div>' +
+            '<div>' +
+              '<div class="font-bold text-base text-slate-900 flex flex-wrap items-center gap-1.5"><span>' + a.patientName + '</span>' + (a.lineDisplayName ? '<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">LINE: ' + a.lineDisplayName + '</span>' : '') + '<span class="text-sm font-semibold text-[#0F766E]">• ' + a.serviceName + '</span></div>' +
+              '<div class="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-2">' +
+                '<span class="font-semibold text-slate-700">ทันตแพทย์: ' + (a.dentistName || 'ไม่ระบุ') + '</span>' +
+                '<span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-100 font-semibold">' + (a.healthRight || '-') + '</span>' +
+                '<span>โทร ' + a.phone + '</span>' +
+              '</div>' +
+            '</div>' +
+            (quickBtns ? '<div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">' + quickBtns + '</div>' : '') +
+          '</div>';
+        };
+
+        let agendaBody = '';
+        if (selInfo.items.length === 0) {
+          agendaBody = '<div class="rounded-2xl border border-dashed border-[#CBE4DC] bg-[#F8FCFB] p-8 text-center space-y-1">' +
+            '<div class="font-bold text-slate-600 text-sm">ยังไม่มีรายการนัดหมายในวันนี้</div>' +
+            '<div class="text-xs text-slate-400">' + (selInfo.totalQuota > 0 ? 'เปิดรับจองทั้งหมด ' + selInfo.totalQuota + ' คิว' : 'ไม่ได้เปิดรอบเวลานัดในวันนี้') + '</div>' +
+          '</div>';
+        } else {
+          if (morningAppts.length > 0) {
+            agendaBody += '<div class="space-y-2"><div class="text-xs font-bold text-[#0F766E] flex items-center gap-1.5"><span>ช่วงเช้า (ก่อน 12:00 น.)</span><span class="px-2 py-0.5 rounded-full bg-[#E6F6F2] text-[#0D7A66]">' + morningAppts.length + ' รายการ</span></div>' + morningAppts.map(renderAgendaCard).join('') + '</div>';
+          }
+          if (afternoonAppts.length > 0) {
+            agendaBody += '<div class="space-y-2 mt-3"><div class="text-xs font-bold text-amber-800 flex items-center gap-1.5"><span>ช่วงบ่าย (ตั้งแต่ 12:00 น.)</span><span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">' + afternoonAppts.length + ' รายการ</span></div>' + afternoonAppts.map(renderAgendaCard).join('') + '</div>';
+          }
+        }
+
+        return '<div class="space-y-5">' +
+          kpiStrip +
+          viewToggle +
+          // 7-Day Quick Date Strip (IMG_7248 style)
+          '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-4 shadow-sm space-y-3">' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<div class="text-sm font-bold text-slate-800">เลือกดูนัดหมายด่วน (7 วันข้างหน้า)</div>' +
+              '<button type="button" onclick="selectStaffCalDate(\'' + todayStr + '\')" class="px-3 py-1.5 rounded-xl border border-[#BDE5DA] bg-[#F2FAF7] hover:bg-[#E4F5EF] text-[#0D7A66] text-xs font-bold">กลับไปวันนี้</button>' +
+            '</div>' +
+            '<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">' + stripCards + '</div>' +
+          '</div>' +
+
+          // Main 2-Column MOPH Calendar Modal/Card (IMG_7247 style)
+          '<div class="bg-white rounded-3xl border border-[#D4EAE2] shadow-sm overflow-hidden">' +
+            '<div class="bg-gradient-to-r from-[#ECFDF7] via-[#F3FBF9] to-[#E8F8F3] px-5 py-4 border-b border-[#D8ECE5] flex flex-wrap items-center justify-between gap-3">' +
+              '<div class="flex items-center gap-3">' +
+                '<div class="w-10 h-10 rounded-xl bg-[#0F8A73] text-white flex items-center justify-center shadow-sm shrink-0"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg></div>' +
+                '<div><div class="font-bold text-base sm:text-lg text-slate-900">ปฏิทินนัดหมายทันตกรรม โรงพยาบาลโชคชัย</div><div class="text-xs text-slate-500">คลิกเลือกวันที่บนปฏิทินเพื่อดูรายชื่อคนไข้และทันตแพทย์ผู้ตรวจแบบละเอียด</div></div>' +
+              '</div>' +
+              '<div class="flex flex-wrap items-center gap-3.5 text-xs font-semibold text-slate-600">' +
+                '<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#0284C7]"></span> มีนัดหมาย</span>' +
+                '<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#0F8A73]"></span> เช็กอิน/เสร็จสิ้น</span>' +
+                '<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span> เลื่อนนัด</span>' +
+                '<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full border-2 border-[#0F8A73]"></span> วันนี้</span>' +
+              '</div>' +
+            '</div>' +
+
+            '<div class="p-5 grid lg:grid-cols-12 gap-5">' +
+              // Left: Monthly Calendar
+              '<div class="lg:col-span-6 space-y-3">' +
+                '<div class="flex items-center justify-between">' +
+                  '<button type="button" onclick="changeStaffCalMonth(-1)" class="w-9 h-9 rounded-xl border border-slate-200 hover:bg-slate-100 flex items-center justify-center font-bold text-slate-700">‹</button>' +
+                  '<div class="font-bold text-base text-slate-900">' + THAI_MONTHS_FULL[m] + ' พ.ศ. ' + (y + 543) + '</div>' +
+                  '<button type="button" onclick="changeStaffCalMonth(1)" class="w-9 h-9 rounded-xl border border-slate-200 hover:bg-slate-100 flex items-center justify-center font-bold text-slate-700">›</button>' +
+                '</div>' +
+                '<div class="grid grid-cols-7 gap-1.5">' + dowHeaders + '</div>' +
+                '<div class="grid grid-cols-7 gap-1.5">' + calCells + '</div>' +
+                '<div class="pt-2 flex items-center justify-between border-t border-slate-100">' +
+                  '<button type="button" onclick="selectStaffCalDate(\'' + todayStr + '\')" class="px-4 py-2 rounded-xl border border-[#0F8A73] text-[#0F8A73] hover:bg-[#EEF9F5] text-xs font-bold">เลือกวันนี้</button>' +
+                  '<span class="text-xs text-slate-400">คลิกวันที่เพื่อดูคิวด้านขวา</span>' +
+                '</div>' +
+              '</div>' +
+
+              // Right: Selected Day Panel
+              '<div class="lg:col-span-6 rounded-2xl border border-[#D8ECE5] bg-[#FAFDFC] p-4 sm:p-5 flex flex-col justify-between space-y-4">' +
+                '<div class="space-y-3.5">' +
+                  '<div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E3F1EC]">' +
+                    '<div class="font-bold text-base text-slate-900">' + fmtThaiFullDate(state.staffCalSelectedDate) + (state.staffCalSelectedDate === todayStr ? ' <span class="ml-1 px-2 py-0.5 rounded-full bg-[#0F8A73] text-white text-xs font-bold">วันนี้</span>' : '') + '</div>' +
+                    '<span class="px-3 py-1 rounded-full bg-[#E6F6F2] text-[#0D7A66] text-xs font-bold">รวม ' + selActive.length + ' คน</span>' +
+                  '</div>' +
+                  '<div class="flex flex-wrap gap-1.5">' + perDocSummary + '</div>' +
+                  '<div class="space-y-3 max-h-[460px] overflow-y-auto pr-1">' + agendaBody + '</div>' +
+                '</div>' +
+                '<div class="rounded-xl bg-white border border-[#E2EFEA] px-3.5 py-2.5 text-xs text-slate-500 flex items-center justify-between">' +
+                  '<span>โควตาคิวที่เปิดรับในวันที่เลือก</span>' +
+                  '<span class="font-bold text-[#0F766E]">นัดแล้ว ' + selActive.length + (selInfo.totalQuota ? ' / ' + selInfo.totalQuota + ' คิว' : ' คน') + '</span>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }
+
+      // ===== MODE 2: MULTI-DAY SUMMARY TABLE =====
+      let sortedDates = Object.keys(dateMap).sort().map(function(k) { return dateMap[k]; });
+      if (state.staffDailyMode === 'today') {
+        sortedDates = sortedDates.filter(function(day){ return day.date === todayStr; });
+      } else if (state.staffDailyMode === 'with_appts') {
+        sortedDates = sortedDates.filter(function(day){ return day.items.length > 0 || day.date === todayStr; });
+      }
+
+      const dentistHeaders = dentists.map(function(doc) {
+        return '<th class="px-3 py-3.5 text-center whitespace-nowrap text-xs font-bold text-slate-600 uppercase tracking-wide">' + shortDentist(doc.fullName) + '</th>';
+      }).join('');
+
+      const summaryRows = sortedDates.length === 0
+        ? '<tr><td colspan="' + (dentists.length + 3) + '" class="p-10 text-center text-slate-400 text-base">ไม่พบรายการนัดหมายตามเงื่อนไขที่เลือก</td></tr>'
+        : sortedDates.map(function(day, idx) {
+            const activeItems = day.items.filter(function(x){ return x.status !== 'CANCELLED'; });
+            const isToday = day.date === todayStr;
+            const docCols = dentists.map(function(doc) {
+              const cnt = activeItems.filter(function(x){ return x.dentistId === doc.id; }).length;
+              return '<td class="px-3 py-4 text-center align-top">' + (cnt > 0 ? '<span class="inline-flex items-center justify-center min-w-[32px] h-8 px-2.5 rounded-full bg-[#E6F6F2] text-[#0D7A66] font-bold text-sm">' + cnt + '</span>' : '<span class="text-slate-300 text-sm">-</span>') + '</td>';
+            }).join('');
+
+            const patientChips = day.items.length === 0
+              ? '<div class="text-slate-400 text-sm py-1.5">ยังไม่มีคนไข้นัดในวันนี้</div>'
+              : '<div class="space-y-2">' + day.items.map(function(a) {
+                  let quickBtn = '';
+                  if (a.status === 'CONFIRMED' || a.status === 'RESCHEDULED') {
+                    quickBtn = '<button onclick="event.stopPropagation();patchAppt(\'' + a.id + '\',\'CHECKED_IN\')" class="px-3 py-1.5 rounded-xl bg-[#0F8A73] hover:bg-[#0B715E] text-white text-xs font-bold shadow-sm">เช็กอิน</button>' +
+                               '<button onclick="event.stopPropagation();patchAppt(\'' + a.id + '\',\'RESCHEDULED\',\'เลื่อนนัดฉุกเฉินโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button>';
+                  } else if (a.status === 'CHECKED_IN') {
+                    quickBtn = '<button onclick="event.stopPropagation();patchAppt(\'' + a.id + '\',\'COMPLETED\')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">เสร็จสิ้น</button>';
+                  }
+                  return '<div class="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-[#F8FCFB] hover:bg-white border border-[#DCEEE8] transition">' +
+                    '<div class="space-y-1 min-w-0">' +
+                      '<div class="flex flex-wrap items-center gap-2">' +
+                        '<span class="px-2 py-0.5 rounded-lg bg-[#E6F6F2] text-[#0D7A66] font-mono font-bold text-xs">' + a.startTime + ' น.</span>' +
+                        '<span class="font-bold text-sm text-slate-900">' + a.patientName + '</span>' + (a.lineDisplayName ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">LINE: ' + a.lineDisplayName + '</span>' : '') +
+                        '<span class="text-xs text-slate-600">• ' + a.serviceName + '</span>' +
+                      '</div>' +
+                      '<div class="flex flex-wrap items-center gap-1.5 text-xs">' +
+                        '<span class="px-2 py-0.5 rounded-md bg-teal-50 text-teal-900 border border-teal-200 font-semibold">' + (a.dentistName || 'ไม่ระบุหมอ') + '</span>' +
+                        '<span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-900 border border-indigo-200 font-medium">' + (a.healthRight || '-') + '</span>' +
+                        '<span class="text-slate-500">โทร ' + a.phone + '</span>' +
+                      '</div>' +
+                    '</div>' +
+                    '<div class="flex flex-wrap items-center gap-1.5 shrink-0">' + badgeStatus(a.status) + quickBtn + '</div>' +
+                  '</div>';
+                }).join('') + '</div>';
+
+            return '<tr class="' + (isToday ? 'bg-[#F2FBF8]' : idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40') + ' align-top">' +
+              '<td class="p-4 whitespace-nowrap ' + (isToday ? 'border-l-4 border-[#0F8A73]' : '') + '">' +
+                '<div class="flex items-center gap-2"><span class="font-bold text-base text-slate-900">' + fmtDate(day.date) + '</span>' + (isToday ? '<span class="px-2 py-0.5 rounded-full bg-[#0F8A73] text-white text-xs font-bold">วันนี้</span>' : '') + '</div>' +
+                '<div class="text-xs text-slate-500 font-mono mt-0.5">' + day.date + '</div>' +
+              '</td>' +
+              '<td class="p-4 text-center whitespace-nowrap">' +
+                '<div class="inline-flex items-center justify-center px-3 py-1 rounded-xl font-bold text-sm ' + (activeItems.length > 0 ? 'bg-[#E6F6F2] text-[#0D7A66]' : 'bg-slate-100 text-slate-400') + '">' + activeItems.length + ' คน</div>' +
+                (day.totalQuota ? '<div class="text-xs text-slate-400 mt-1">รับ ' + day.totalQuota + ' คิว</div>' : '') +
+              '</td>' +
+              docCols +
+              '<td class="p-4 min-w-[380px]">' + patientChips + '</td>' +
+            '</tr>';
+          }).join('');
+
+      const modeBtn = function(mode, label) {
+        const active = state.staffDailyMode === mode;
+        return '<button type="button" onclick="state.staffDailyMode=\'' + mode + '\';render()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition ' + (active ? 'bg-[#0F8A73] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100') + '">' + label + '</button>';
+      };
+
+      return '<div class="space-y-5">' +
+        kpiStrip +
+        viewToggle +
+        '<div class="flex flex-wrap items-center gap-2">' +
+          '<div class="inline-flex items-center p-1 rounded-xl bg-white border border-[#D8ECE5]">' +
+            modeBtn('with_appts', 'วันที่มีคนไข้นัด') +
+            modeBtn('today', 'เฉพาะวันนี้') +
+            modeBtn('all', 'ทั้งหมด (30 วัน)') +
+          '</div>' +
+        '</div>' +
+        '<div class="bg-white rounded-2xl border border-[#D8ECE5] overflow-x-auto shadow-sm">' +
+          '<table class="w-full text-left">' +
+            '<thead class="bg-[#F4FAF8] text-slate-600 border-b border-[#D8ECE5]">' +
+              '<tr>' +
+                '<th class="p-4 whitespace-nowrap text-xs font-bold uppercase tracking-wide">วันที่</th>' +
+                '<th class="p-4 text-center whitespace-nowrap text-xs font-bold uppercase tracking-wide">นัดรวม</th>' +
+                dentistHeaders +
+                '<th class="p-4 text-xs font-bold uppercase tracking-wide">รายชื่อคนไข้ • หัตถการ • สิทธิ์ • ทันตแพทย์</th>' +
+              '</tr>' +
+            '</thead>' +
+            '<tbody class="divide-y divide-slate-200">' + summaryRows + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
+    }
+    function buildStaffListRows(appts) {
+      const q = (state.staffSearch || '').trim().toLowerCase();
+      const filtered = (appts || []).filter(function(a) {
+        if (state.staffStatusFilter !== 'ALL' && a.status !== state.staffStatusFilter) return false;
+        if (!q) return true;
+        const hay = [a.bookingCode, a.patientName, a.lineDisplayName, a.phone, a.cid, a.serviceName, a.dentistName, a.healthRight, a.appointmentDate].join(' ').toLowerCase();
+        return hay.indexOf(q) !== -1;
+      });
+      if (filtered.length === 0) {
+        return { count: 0, html: '<tr><td colspan="6" class="p-10 text-center text-slate-400 text-base">ไม่พบรายการนัดหมายที่ตรงกับการค้นหา</td></tr>' };
+      }
+      const html = filtered.map(function(a) {
+        let btns = '<span class="text-xs text-slate-400">-</span>';
+        if (a.status === 'CONFIRMED' || a.status === 'RESCHEDULED') {
+          btns = '<button onclick="patchAppt(\'' + a.id + '\',\'CHECKED_IN\')" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm">เช็กอิน</button> ' +
+                 '<button onclick="patchAppt(\'' + a.id + '\',\'RESCHEDULED\',\'เลื่อนนัดฉุกเฉินโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button> ' +
+                 '<button onclick="patchAppt(\'' + a.id + '\',\'CANCELLED\',\'ยกเลิกโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold">ยกเลิก</button>';
+        } else if (a.status === 'CHECKED_IN') {
+          btns = '<button onclick="patchAppt(\'' + a.id + '\',\'COMPLETED\')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">เสร็จสิ้น</button>';
+        }
+        return '<tr class="hover:bg-slate-50/80">' +
+          '<td class="p-4 whitespace-nowrap"><div class="font-bold text-sm text-slate-900">' + fmtDate(a.appointmentDate) + '</div><div class="text-xs text-slate-600 font-mono">' + a.startTime + ' น. • <span class="text-emerald-700 font-bold">' + a.bookingCode + '</span></div></td>' +
+          '<td class="p-4"><div class="font-bold text-sm text-slate-900 flex flex-wrap items-center gap-1.5"><span>' + a.patientName + '</span>' + (a.lineDisplayName ? '<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">LINE: ' + a.lineDisplayName + '</span>' : '') + '</div><div class="text-xs text-slate-500">' + maskCID(a.cid) + ' • โทร ' + a.phone + '</div><div class="mt-1"><span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-900 border border-indigo-100 text-xs font-semibold">' + (a.healthRight || '-') + '</span></div></td>' +
+          '<td class="p-4"><div class="font-semibold text-sm text-slate-900">' + a.serviceName + '</div><div class="text-xs text-teal-800 font-semibold mt-0.5">' + (a.dentistName || '-') + '</div></td>' +
+          '<td class="p-4"><span class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-700">' + a.source + '</span></td>' +
+          '<td class="p-4 whitespace-nowrap">' + badgeStatus(a.status) + '</td>' +
+          '<td class="p-4 text-right space-x-1 whitespace-nowrap">' + btns + '</td>' +
+        '</tr>';
+      }).join('');
+      return { count: filtered.length, html: html };
+    }
+
+    function updateStaffListBody() {
+      const d = state.staffDash || { appointments: [] };
+      const res = buildStaffListRows(d.appointments || []);
+      const tbody = document.getElementById('staff-list-tbody');
+      const cnt = document.getElementById('staff-list-count');
+      if (tbody) tbody.innerHTML = res.html;
+      if (cnt) cnt.textContent = 'แสดง ' + res.count + ' จาก ' + (d.appointments || []).length + ' รายการ';
+    }
+
+    function renderStaffList(d) {
+      const appts = d.appointments || [];
+      const res = buildStaffListRows(appts);
+      const statuses = [
+        ['ALL', 'ทั้งหมด'],
+        ['CONFIRMED', 'ยืนยันนัด'],
+        ['CHECKED_IN', 'เช็กอินแล้ว'],
+        ['COMPLETED', 'เสร็จสิ้น'],
+        ['RESCHEDULED', 'เลื่อนนัด'],
+        ['CANCELLED', 'ยกเลิก']
+      ];
+      const statusPills = statuses.map(function(pair) {
+        const active = state.staffStatusFilter === pair[0];
+        return '<button type="button" onclick="state.staffStatusFilter=\'' + pair[0] + '\';render()" class="px-3 py-1.5 rounded-xl text-xs font-bold transition ' + (active ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200') + '">' + pair[1] + '</button>';
+      }).join('');
+
+      return '<div class="space-y-4">' +
+        '<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-sm">' +
+          '<div class="flex flex-wrap items-center justify-between gap-3">' +
+            '<div class="relative flex-1 min-w-[260px]">' +
+              '<input id="staff-search-input" value="' + (state.staffSearch || '').replace(/"/g, '&quot;') + '" oninput="state.staffSearch=this.value;updateStaffListBody()" placeholder="ค้นหาชื่อคนไข้, รหัสนัด, เบอร์โทร, เลขบัตร หรือชื่อทันตแพทย์..." class="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-300 focus:border-emerald-500 focus:outline-none text-sm bg-slate-50/50" />' +
+              (state.staffSearch ? '<button type="button" onclick="state.staffSearch=\'\';render()" class="absolute right-3 top-2.5 text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>' : '') +
+            '</div>' +
+            '<div id="staff-list-count" class="text-xs font-semibold text-slate-500">แสดง ' + res.count + ' จาก ' + appts.length + ' รายการ</div>' +
+          '</div>' +
+          '<div class="flex flex-wrap items-center gap-1.5">' + statusPills + '</div>' +
+        '</div>' +
+        '<div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">' +
+          '<table class="w-full text-left">' +
+            '<thead class="bg-slate-50 text-slate-600 text-xs uppercase tracking-wide border-b border-slate-200">' +
+              '<tr><th class="p-4">วัน-เวลา / รหัสนัด</th><th class="p-4">ผู้ป่วย / สิทธิ์การรักษา</th><th class="p-4">หัตถการ / ทันตแพทย์</th><th class="p-4">ช่องทาง</th><th class="p-4">สถานะ</th><th class="p-4 text-right">จัดการ</th></tr>' +
+            '</thead>' +
+            '<tbody id="staff-list-tbody" class="divide-y divide-slate-200">' + res.html + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderStaffDentists(d) {
+      const allDocs = d.allDentists || d.dentists || [];
+      const activeDocs = allDocs.filter(function(x){ return x.active === 1 || x.active === undefined; });
+      const clinics = d.clinics || [];
+      const upcomingSlots = d.upcomingSlots || [];
+      const today = d.today || new Date().toISOString().slice(0, 10);
+      const next14 = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+
+      const subBtn = function(id, label, badge) {
+        const active = state.staffDentistSubTab === id;
+        return '<button type="button" onclick="state.staffDentistSubTab=\'' + id + '\';render()" class="px-4 py-2.5 rounded-xl text-sm font-bold transition flex items-center gap-2 ' + (active ? 'bg-[#0F8A73] text-white shadow-sm' : 'bg-white border border-[#D8ECE5] text-slate-700 hover:bg-[#F2FAF7]') + '">' +
+          '<span>' + label + '</span>' +
+          (badge !== undefined ? '<span class="px-2 py-0.5 rounded-full text-xs ' + (active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600') + '">' + badge + '</span>' : '') +
+        '</button>';
+      };
+
+      let subBody = '';
+
+      if (state.staffDentistSubTab === 'slots') {
+        // Filter slots by clinic, date, status, and day range
+        const maxDateLimit = state.staffSlotDaysRange > 0
+          ? new Date(Date.now() + state.staffSlotDaysRange * 86400000).toISOString().slice(0, 10)
+          : '';
+        const filteredSlots = upcomingSlots.filter(function(s) {
+          if (state.staffSlotClinicFilter !== 'ALL' && s.clinicId !== state.staffSlotClinicFilter) return false;
+          if (state.staffSlotDateFilter) {
+            if (s.date !== state.staffSlotDateFilter) return false;
+          } else if (maxDateLimit && s.date > maxDateLimit) {
+            return false;
+          }
+          if (state.staffSlotStatusFilter === 'OPEN' && s.bookedCount >= s.maxQuota) return false;
+          if (state.staffSlotStatusFilter === 'FULL' && s.bookedCount < s.maxQuota) return false;
+          return true;
+        });
+
+        // Group filtered slots by date
+        const byDate = {};
+        filteredSlots.forEach(function(s) {
+          if (!byDate[s.date]) byDate[s.date] = [];
+          byDate[s.date].push(s);
+        });
+        const sortedDates = Object.keys(byDate).sort();
+
+        const clinicPills = '<button type="button" onclick="state.staffSlotClinicFilter=\'ALL\';render()" class="px-3 py-1.5 rounded-xl text-xs font-bold transition ' + (state.staffSlotClinicFilter === 'ALL' ? 'bg-[#0F8A73] text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200') + '">ทุกคลินิก</button>' +
+          clinics.map(function(c) {
+            const act = state.staffSlotClinicFilter === c.id;
+            return '<button type="button" onclick="state.staffSlotClinicFilter=\'' + c.id + '\';render()" class="px-3 py-1.5 rounded-xl text-xs font-bold transition ' + (act ? 'bg-[#0F8A73] text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200') + '">' + c.name + '</button>';
+          }).join('');
+
+        const rangeBtn = function(days, label) {
+          const act = !state.staffSlotDateFilter && state.staffSlotDaysRange === days;
+          return '<button type="button" onclick="state.staffSlotDateFilter=\'\';state.staffSlotDaysRange=' + days + ';render()" class="px-3 py-1.5 rounded-lg text-xs font-bold transition ' + (act ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100') + '">' + label + '</button>';
+        };
+
+        const statusBtn = function(st, label) {
+          const act = state.staffSlotStatusFilter === st;
+          return '<button type="button" onclick="state.staffSlotStatusFilter=\'' + st + '\';render()" class="px-3 py-1.5 rounded-lg text-xs font-bold transition ' + (act ? 'bg-[#0F8A73] text-white' : 'text-slate-600 hover:bg-slate-100') + '">' + label + '</button>';
+        };
+
+        const renderSlotCard = function(s) {
+          const isFull = s.bookedCount >= s.maxQuota;
+          const opts = '<option value="">-- ไม่ระบุทันตแพทย์ (ประจำเวร) --</option>' + activeDocs.map(function(doc){
+            return '<option value="' + doc.id + '"' + (doc.id === s.dentistId ? ' selected' : '') + '>' + doc.fullName + '</option>';
+          }).join('');
+          return '<div class="rounded-2xl border p-3.5 space-y-2.5 transition ' + (isFull ? 'bg-rose-50/40 border-rose-200' : 'bg-white border-[#D8ECE5] hover:border-[#0F8A73]') + '">' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<span class="font-mono font-bold text-sm text-slate-900">' + s.startTime + ' – ' + s.endTime + ' น.</span>' +
+              '<span class="px-2.5 py-0.5 rounded-full text-xs font-bold ' + (isFull ? 'bg-rose-100 text-rose-700' : 'bg-[#E6F6F2] text-[#0D7A66]') + '">' + (isFull ? 'เต็ม ' : 'ว่าง ') + s.bookedCount + '/' + s.maxQuota + '</span>' +
+            '</div>' +
+            '<div class="text-xs font-semibold text-slate-500 truncate">' + s.clinicName + '</div>' +
+            '<div class="flex items-center gap-1.5">' +
+              '<select onchange="assignSlotDentist(\'' + s.id + '\', this.value)" class="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-[#CBE4DC] bg-[#F8FCFB] text-xs font-bold text-slate-800">' + opts + '</select>' +
+              ((s.bookedCount || 0) === 0 ? '<button type="button" title="ปิด/ลบ Slot นี้" onclick="deleteSlot(\'' + s.id + '\')" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold shrink-0">ลบ</button>' : '') +
+            '</div>' +
+          '</div>';
+        };
+
+        const dayBlocks = sortedDates.length === 0
+          ? '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-10 text-center text-slate-400 text-sm">ไม่พบ Slot ตามตัวกรองที่เลือก</div>'
+          : sortedDates.map(function(ds) {
+              const items = byDate[ds];
+              const totalBooked = items.reduce(function(acc, x){ return acc + (x.bookedCount || 0); }, 0);
+              const totalQuota = items.reduce(function(acc, x){ return acc + (x.maxQuota || 0); }, 0);
+              const isToday = ds === today;
+              const morning = items.filter(function(x){ return (x.startTime || '') < '12:00'; });
+              const afternoon = items.filter(function(x){ return (x.startTime || '') >= '12:00'; });
+
+              return '<div class="bg-white rounded-2xl border ' + (isToday ? 'border-[#0F8A73] ring-1 ring-[#0F8A73]/20' : 'border-[#D8ECE5]') + ' overflow-hidden shadow-sm">' +
+                '<div class="px-5 py-3.5 bg-gradient-to-r from-[#F2FBF8] to-white border-b border-[#E3F1EC] flex flex-wrap items-center justify-between gap-2">' +
+                  '<div class="flex items-center gap-2">' +
+                    '<span class="font-bold text-base text-slate-900">' + fmtThaiFullDate(ds) + '</span>' +
+                    (isToday ? '<span class="px-2 py-0.5 rounded-full bg-[#0F8A73] text-white text-xs font-bold">วันนี้</span>' : '') +
+                  '</div>' +
+                  '<div class="flex items-center gap-2 text-xs font-bold">' +
+                    '<span class="px-3 py-1 rounded-full ' + (totalBooked >= totalQuota ? 'bg-rose-100 text-rose-700' : 'bg-[#E6F6F2] text-[#0D7A66]') + '">จองแล้ว ' + totalBooked + ' / ' + totalQuota + ' คิว</span>' +
+                    '<span class="text-slate-400">' + items.length + ' รอบ</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="p-4 space-y-4">' +
+                  (morning.length > 0 ? '<div class="space-y-2"><div class="text-xs font-bold text-[#0F766E]">ช่วงเช้า (ก่อน 12:00 น.)</div><div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">' + morning.map(renderSlotCard).join('') + '</div></div>' : '') +
+                  (afternoon.length > 0 ? '<div class="space-y-2"><div class="text-xs font-bold text-amber-800">ช่วงบ่าย (ตั้งแต่ 12:00 น.)</div><div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">' + afternoon.map(renderSlotCard).join('') + '</div></div>' : '') +
+                '</div>' +
+              '</div>';
+            }).join('');
+
+        subBody = '<div class="space-y-4">' +
+          '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-4 space-y-3 shadow-sm">' +
+            '<div class="flex flex-wrap items-center justify-between gap-3">' +
+              '<div class="flex flex-wrap items-center gap-1.5">' + clinicPills + '</div>' +
+              '<div class="flex flex-wrap items-center gap-2">' +
+                '<div class="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200">' +
+                  rangeBtn(7, '7 วัน') +
+                  rangeBtn(14, '14 วัน') +
+                  rangeBtn(0, 'ทั้งหมด') +
+                '</div>' +
+                '<input type="date" value="' + (state.staffSlotDateFilter || '') + '" onchange="state.staffSlotDateFilter=this.value;render()" class="px-3 py-1.5 rounded-xl border border-[#CBE4DC] bg-white text-xs font-semibold" />' +
+              '</div>' +
+            '</div>' +
+            '<div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">' +
+              '<div class="inline-flex p-1 rounded-xl bg-[#EEF7F4] border border-[#D4ECE4]">' +
+                statusBtn('ALL', 'ทุกรอบ (' + filteredSlots.length + ')') +
+                statusBtn('OPEN', 'เฉพาะที่ว่าง') +
+                statusBtn('FULL', 'เฉพาะที่เต็มแล้ว') +
+              '</div>' +
+              '<span class="text-xs text-slate-500">เลือกเปลี่ยนทันตแพทย์ในแต่ละช่อง Slot ได้ทันที (รองรับไม่ระบุทันตแพทย์)</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="space-y-4">' + dayBlocks + '</div>' +
+        '</div>';
+      } else if (state.staffDentistSubTab === 'bulk') {
+        const clinicOpts = clinics.map(function(c){ return '<option value="' + c.id + '">' + c.name + '</option>'; }).join('');
+        const activeDocOpts = '<option value="">ไม่ระบุทันตแพทย์</option>' + activeDocs.map(function(doc){ return '<option value="' + doc.id + '">' + doc.fullName + '</option>'; }).join('');
+        const timePresets = [
+          ['08:30','09:30'], ['09:30','10:30'], ['10:30','11:30'],
+          ['13:00','14:00'], ['14:00','15:00'], ['08:30','12:00'], ['13:00','16:00']
+        ].map(function(p) {
+          return '<button type="button" onclick="setSlotTimePreset(\'' + p[0] + '\',\'' + p[1] + '\')" class="px-2.5 py-1 rounded-lg bg-white border border-[#CBE4DC] hover:bg-[#E6F6F2] text-xs font-mono font-bold text-[#0D7A66]">' + p[0] + '–' + p[1] + '</button>';
+        }).join('');
+
+        subBody = '<form onsubmit="openCustomSlots(event)" class="bg-white rounded-3xl border border-[#D4EAE2] shadow-sm overflow-hidden">' +
+          '<div class="bg-gradient-to-r from-[#ECFDF7] to-[#F4FBF9] px-6 py-4 border-b border-[#D8ECE5] flex flex-wrap items-center justify-between gap-2">' +
+            '<div><div class="font-bold text-lg text-slate-900">เปิด Slot รับนัดหมายใหม่</div><div class="text-xs sm:text-sm text-slate-500">เลือกคลินิก กำหนดเวลาเริ่ม–สิ้นสุด จำนวนคิว ทันตแพทย์ และวันที่ต้องการเปิดรับนัด</div></div>' +
+          '</div>' +
+          '<div class="p-6 space-y-5">' +
+            // Row 1: Clinic + Dentist + Quota
+            '<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">' +
+              '<div>' +
+                '<label class="text-sm font-bold text-slate-800 block mb-1.5">1. เลือกคลินิก *</label>' +
+                '<select id="open-clinic" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold">' + clinicOpts + '</select>' +
+              '</div>' +
+              '<div>' +
+                '<label class="text-sm font-bold text-slate-800 block mb-1.5">2. รับกี่คิว (ต่อรอบ) *</label>' +
+                '<div class="flex items-center gap-2">' +
+                  '<input id="open-quota" type="number" min="1" max="50" value="1" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-bold text-center font-mono" required />' +
+                  '<span class="text-sm font-bold text-slate-500 shrink-0">คิว</span>' +
+                '</div>' +
+              '</div>' +
+              '<div>' +
+                '<label class="text-sm font-bold text-slate-800 block mb-1.5">3. ทันตแพทย์</label>' +
+                '<select id="open-dentist" class="w-full px-3.5 py-2.5 rounded-xl border border-[#0F8A73] bg-[#F4FBF8] text-sm font-bold text-[#0D7A66]">' + activeDocOpts + '</select>' +
+              '</div>' +
+            '</div>' +
+
+            // Row 2: Time From -> To + Quick Time Presets
+            '<div class="rounded-2xl bg-[#F8FCFB] border border-[#DCEEE8] p-4 space-y-3">' +
+              '<div class="text-sm font-bold text-slate-800">4. กำหนดช่วงเวลา (จากกี่โมง – ถึงกี่โมง) *</div>' +
+              '<div class="grid sm:grid-cols-2 gap-3.5 max-w-xl">' +
+                '<div><label class="text-xs font-bold text-slate-500 block mb-1">ตั้งแต่เวลา</label><input id="open-start-time" type="time" value="08:30" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-base font-mono font-bold" required /></div>' +
+                '<div><label class="text-xs font-bold text-slate-500 block mb-1">ถึงเวลา</label><input id="open-end-time" type="time" value="09:30" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-base font-mono font-bold" required /></div>' +
+              '</div>' +
+              '<div class="flex flex-wrap items-center gap-1.5">' +
+                '<span class="text-xs text-slate-500 font-semibold mr-1">เลือกเวลาด่วน:</span>' + timePresets +
+              '</div>' +
+            '</div>' +
+
+            // Row 3: Date Range + Day of Week (Mon-Sun)
+            '<div class="rounded-2xl bg-[#F8FCFB] border border-[#DCEEE8] p-4 space-y-4">' +
+              '<div class="flex flex-wrap items-center justify-between gap-2">' +
+                '<div class="text-sm font-bold text-slate-800">5. ช่วงวันที่ และวันในสัปดาห์ (จันทร์ – อาทิตย์) *</div>' +
+                '<div class="flex flex-wrap items-center gap-1.5 text-xs">' +
+                  '<span class="text-slate-500 font-medium">ช่วงวันด่วน:</span>' +
+                  '<button type="button" onclick="setBulkDays(0)" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#0F8A73] font-bold text-slate-700">วันเดียว</button>' +
+                  '<button type="button" onclick="setBulkDays(7)" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#0F8A73] font-bold text-slate-700">+7 วัน</button>' +
+                  '<button type="button" onclick="setBulkDays(14)" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#0F8A73] font-bold text-slate-700">+14 วัน</button>' +
+                  '<button type="button" onclick="setBulkDays(30)" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#0F8A73] font-bold text-slate-700">+30 วัน</button>' +
+                '</div>' +
+              '</div>' +
+              '<div class="grid sm:grid-cols-2 gap-3.5 max-w-xl">' +
+                '<div><label class="text-xs font-bold text-slate-500 block mb-1">ตั้งแต่วันที่</label><input id="bulk-start" type="date" value="' + today + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold" required /></div>' +
+                '<div><label class="text-xs font-bold text-slate-500 block mb-1">ถึงวันที่</label><input id="bulk-end" type="date" value="' + next14 + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold" required /></div>' +
+              '</div>' +
+              '<div class="space-y-2">' +
+                '<div class="flex flex-wrap items-center justify-between gap-2">' +
+                  '<span class="text-xs font-bold text-slate-600">เลือกวันในสัปดาห์:</span>' +
+                  '<div class="flex flex-wrap gap-1.5 text-xs">' +
+                    '<button type="button" onclick="setBulkDowPreset([1,2,3,4,5])" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#0F8A73] font-bold text-slate-700">จ.–ศ.</button>' +
+                    '<button type="button" onclick="setBulkDowPreset([1,2,3,4,5,6,0])" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#0F8A73] font-bold text-slate-700">ทุกวัน</button>' +
+                    '<button type="button" onclick="setBulkDowPreset([6,0])" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#0F8A73] font-bold text-slate-700">เฉพาะ ส.–อา.</button>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="grid grid-cols-4 sm:grid-cols-7 gap-2">' +
+                  [[1,'จันทร์'],[2,'อังคาร'],[3,'พุธ'],[4,'พฤหัสบดี'],[5,'ศุกร์'],[6,'เสาร์'],[0,'อาทิตย์']].map(function(pair) {
+                    const checked = state.bulkDaysOfWeek.indexOf(pair[0]) !== -1;
+                    return '<button type="button" onclick="toggleBulkDow(' + pair[0] + ')" class="py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold border-2 transition ' +
+                      (checked ? 'bg-[#0F8A73] text-white border-[#0D7A66] shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:border-[#0F8A73]') + '">' +
+                      (checked ? '✓ ' : '') + pair[1] +
+                    '</button>';
+                  }).join('') +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+
+            '<div class="flex justify-end pt-1">' +
+              '<button type="submit" class="px-7 py-3.5 rounded-2xl bg-[#0F8A73] hover:bg-[#0B715E] text-white text-base font-bold shadow-md transition">+ เปิด Slot รับนัดหมาย</button>' +
+            '</div>' +
+          '</div>' +
+        '</form>';
+      } else {
+        const docRows = allDocs.map(function(doc) {
+          const isActive = doc.active === 1 || doc.active === undefined;
+          return '<tr class="hover:bg-slate-50">' +
+            '<td class="p-3.5"><input id="doc-name-' + doc.id + '" value="' + doc.fullName + '" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold" /></td>' +
+            '<td class="p-3.5"><input id="doc-lic-' + doc.id + '" value="' + (doc.licenseNo || '') + '" placeholder="เลขใบประกอบฯ" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono" /></td>' +
+            '<td class="p-3.5 text-xs font-mono text-slate-500">' + doc.username + '</td>' +
+            '<td class="p-3.5"><span class="px-2.5 py-1 rounded-full text-xs font-bold ' + (isActive ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-600') + '">' + (isActive ? 'ปฏิบัติงาน' : 'พักเวร') + '</span></td>' +
+            '<td class="p-3.5 text-right whitespace-nowrap space-x-1.5">' +
+              '<button type="button" onclick="saveDentistRow(\'' + doc.id + '\')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">บันทึก</button>' +
+              '<button type="button" onclick="toggleDentistActive(\'' + doc.id + '\',' + (!isActive) + ')" class="px-3 py-1.5 rounded-xl text-xs font-bold ' + (isActive ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100' : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100') + '">' + (isActive ? 'พักเวร' : 'เปิดใช้งาน') + '</button>' +
+            '</td>' +
+          '</tr>';
+        }).join('');
+
+        subBody = '<div class="space-y-5">' +
+          '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-5 space-y-4 shadow-sm">' +
+            '<div class="font-bold text-lg text-slate-900">รายชื่อทันตแพทย์ทั้งหมด (' + allDocs.length + ' ท่าน)</div>' +
+            '<div class="overflow-x-auto"><table class="w-full text-left"><thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200"><tr><th class="p-3.5 min-w-[230px]">ชื่อ-นามสกุล ทันตแพทย์</th><th class="p-3.5">เลขใบประกอบฯ</th><th class="p-3.5">Username</th><th class="p-3.5">สถานะ</th><th class="p-3.5 text-right">จัดการ</th></tr></thead><tbody class="divide-y divide-slate-200">' + docRows + '</tbody></table></div>' +
+          '</div>' +
+          '<form onsubmit="addNewDentist(event)" class="bg-white rounded-2xl border border-emerald-200 p-5 space-y-4 shadow-sm">' +
+            '<div class="font-bold text-base text-emerald-900">+ เพิ่มทันตแพทย์ใหม่เข้าสู่ระบบ</div>' +
+            '<div class="grid sm:grid-cols-4 gap-3 items-end text-sm">' +
+              '<div class="sm:col-span-2"><label class="font-bold text-slate-700 block mb-1">ชื่อ-นามสกุล *</label><input id="new-doc-name" placeholder="เช่น ทพ.สมศักดิ์ ใจดี" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base" required /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">เลขใบประกอบฯ / Username</label><div class="grid grid-cols-2 gap-2"><input id="new-doc-lic" placeholder="ท.xxxxx" class="px-3 py-2.5 rounded-xl border border-slate-300 text-sm" /><input id="new-doc-user" placeholder="dr.name" class="px-3 py-2.5 rounded-xl border border-slate-300 text-sm" /></div></div>' +
+              '<button type="submit" class="py-2.5 px-4 rounded-xl bg-[#0F8A73] hover:bg-[#0B715E] text-white text-sm font-bold shadow-sm">+ เพิ่มทันตแพทย์</button>' +
+            '</div>' +
+          '</form>' +
+        '</div>';
+      }
+
+      return '<div class="space-y-4">' +
+        '<div class="flex flex-wrap gap-2">' +
+          subBtn('slots', 'ดู & จัดการ Slot รายวัน', upcomingSlots.length) +
+          subBtn('bulk', '+ เปิด Slot / ลงเวรใหม่') +
+          subBtn('roster', 'รายชื่อทันตแพทย์', allDocs.length) +
+        '</div>' +
+        subBody +
+      '</div>';
+    }
+    function renderStaffClinics(d) {
+      const allClinics = d.allClinics || d.clinics || [];
+      const allServices = d.allServices || d.services || [];
+      const activeDocs = (d.allDentists || d.dentists || []).filter(function(x){ return x.active === 1 || x.active === undefined; });
+
+      if (!state.staffSelectedClinicId && allClinics.length > 0) {
+        state.staffSelectedClinicId = allClinics[0].id;
+      }
+      const selected = allClinics.find(function(c){ return c.id === state.staffSelectedClinicId; }) || allClinics[0] || null;
+
+      const clinicCards = allClinics.map(function(c) {
+        const isSel = selected && selected.id === c.id;
+        const isActive = c.isActive === 1 || c.isActive === undefined;
+        const srvCnt = allServices.filter(function(s){ return s.clinicId === c.id && (s.isActive === 1 || s.isActive === undefined); }).length;
+        return '<button type="button" onclick="state.staffSelectedClinicId=\'' + c.id + '\';render()" class="text-left p-4 rounded-2xl border-2 transition ' +
+          (isSel ? 'bg-emerald-50/70 border-emerald-600 shadow-sm' : 'bg-white border-slate-200 hover:border-emerald-300') + '">' +
+          '<div class="flex items-start justify-between gap-2">' +
+            '<div class="font-bold text-base text-slate-900">' + c.name + '</div>' +
+            '<span class="px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ' + (isActive ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-600') + '">' + (isActive ? 'เปิดรับนัด' : 'ปิดใช้งาน') + '</span>' +
+          '</div>' +
+          '<div class="text-xs text-slate-500 mt-1 font-mono">' + c.code + ' • MOPH ' + (c.mophClinicCode || '-') + '</div>' +
+          '<div class="text-xs font-semibold text-teal-800 mt-2">' + srvCnt + ' หัตถการที่เปิดให้บริการ</div>' +
+        '</button>';
+      }).join('');
+
+      const docOpts = activeDocs.map(function(doc){ return '<option value="' + doc.id + '">' + doc.fullName + '</option>'; }).join('');
+
+      const newClinicForm = state.staffShowNewClinicForm
+        ? '<form onsubmit="createClinic(event)" class="bg-white rounded-2xl border-2 border-emerald-300 p-5 space-y-4 shadow-sm">' +
+            '<div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">' +
+              '<div class="font-bold text-base text-emerald-900">+ ตั้งคลินิกทันตกรรมใหม่</div>' +
+              '<button type="button" onclick="state.staffShowNewClinicForm=false;render()" class="text-xs font-bold text-slate-500 hover:text-slate-800">ปิดฟอร์ม ✕</button>' +
+            '</div>' +
+            '<div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-sm">' +
+              '<div class="sm:col-span-2"><label class="font-bold text-slate-700 block mb-1">ชื่อคลินิก *</label><input id="new-clinic-name" placeholder="เช่น คลินิกทันตกรรมเด็ก / คลินิกทันตกรรมประดิษฐ์" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base" required /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">รหัสคลินิก (ไม่บังคับ)</label><input id="new-clinic-code" placeholder="เช่น DENT-PED" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm" /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">รหัส MOPH Clinic</label><input id="new-clinic-moph" value="01100" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm" /></div>' +
+              '<div class="sm:col-span-2"><label class="font-bold text-slate-700 block mb-1">คำอธิบายคลินิก</label><input id="new-clinic-desc" placeholder="รายละเอียดบริการของคลินิกนี้" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">ทันตแพทย์เริ่มต้น</label><select id="new-clinic-dentist" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">' + docOpts + '</select></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">โควตาต่อรอบ (คน)</label><input id="new-clinic-quota" type="number" min="1" max="20" value="4" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>' +
+            '</div>' +
+            '<div class="flex flex-wrap items-center justify-between gap-3 pt-2">' +
+              '<label class="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer"><input id="new-clinic-autoslots" type="checkbox" checked class="w-4 h-4 accent-emerald-600" /> สร้างรอบเวลาจองล่วงหน้า 30 วัน (จ.-ศ.) อัตโนมัติ</label>' +
+              '<button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm">บันทึกตั้งคลินิกใหม่</button>' +
+            '</div>' +
+          '</form>'
+        : '';
+
+      let detailPanel = '';
+      if (selected) {
+        const selActive = selected.isActive === 1 || selected.isActive === undefined;
+        const clinicServices = allServices.filter(function(s){ return s.clinicId === selected.id; });
+        const srvRows = clinicServices.length === 0
+          ? '<tr><td colspan="4" class="p-8 text-center text-slate-400 text-sm">ยังไม่มีหัตถการในคลินิกนี้ — เพิ่มรายการหัตถการได้จากฟอร์มด้านล่างครับ</td></tr>'
+          : clinicServices.map(function(s) {
+              const sAct = s.isActive === 1 || s.isActive === undefined;
+              return '<tr class="hover:bg-slate-50">' +
+                '<td class="p-3.5"><input id="srv-name-' + s.id + '" value="' + s.name.replace(/"/g, '&quot;') + '" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold" /></td>' +
+                '<td class="p-3.5 w-32"><div class="flex items-center gap-1.5"><input id="srv-dur-' + s.id + '" type="number" min="10" max="240" value="' + (s.durationMinutes || 30) + '" class="w-20 px-2.5 py-2 rounded-xl border border-slate-300 text-sm text-center font-mono" /><span class="text-xs text-slate-500">นาที</span></div></td>' +
+                '<td class="p-3.5 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-bold ' + (sAct ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-600') + '">' + (sAct ? 'เปิดให้บริการ' : 'ปิดชั่วคราว') + '</span></td>' +
+                '<td class="p-3.5 text-right whitespace-nowrap space-x-1.5">' +
+                  '<button type="button" onclick="saveServiceRow(\'' + s.id + '\')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">บันทึก</button>' +
+                  '<button type="button" onclick="toggleServiceActive(\'' + s.id + '\',' + (!sAct) + ')" class="px-3 py-1.5 rounded-xl text-xs font-bold ' + (sAct ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100' : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100') + '">' + (sAct ? 'ปิดบริการ' : 'เปิดบริการ') + '</button>' +
+                '</td>' +
+              '</tr>';
+            }).join('');
+
+        detailPanel = '<div class="space-y-5">' +
+          // Edit selected clinic info
+          '<form onsubmit="saveClinicInfo(event,\'' + selected.id + '\')" class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">' +
+            '<div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">' +
+              '<div><div class="font-bold text-base text-slate-900">ตั้งค่าคลินิก: ' + selected.name + '</div><div class="text-xs text-slate-500">แก้ไขชื่อ รหัสคลินิก คำอธิบาย หรือเปิด/ปิดการรับนัดของคลินิกนี้</div></div>' +
+              '<div class="flex items-center gap-2">' +
+                '<button type="button" onclick="toggleClinicActive(\'' + selected.id + '\',' + (!selActive) + ')" class="px-3.5 py-2 rounded-xl text-xs font-bold ' + (selActive ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100' : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100') + '">' + (selActive ? 'ปิดคลินิกชั่วคราว' : 'เปิดคลินิกรับนัด') + '</button>' +
+                '<button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">บันทึกข้อมูลคลินิก</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-sm">' +
+              '<div class="sm:col-span-2"><label class="font-bold text-slate-700 block mb-1">ชื่อคลินิก</label><input id="edit-clinic-name" value="' + selected.name.replace(/"/g, '&quot;') + '" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold" required /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">รหัสคลินิก</label><input id="edit-clinic-code" value="' + (selected.code || '') + '" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" required /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">รหัส MOPH</label><input id="edit-clinic-moph" value="' + (selected.mophClinicCode || '') + '" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 font-mono text-sm" /></div>' +
+              '<div class="sm:col-span-4"><label class="font-bold text-slate-700 block mb-1">คำอธิบายบริการ</label><input id="edit-clinic-desc" value="' + (selected.description || '').replace(/"/g, '&quot;') + '" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm" /></div>' +
+            '</div>' +
+          '</form>' +
+
+          // Manage services/procedures of selected clinic
+          '<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
+              '<div><div class="font-bold text-base text-slate-900">หัตถการที่ทำได้ใน "' + selected.name + '" (' + clinicServices.length + ' รายการ)</div><div class="text-xs text-slate-500">รายการที่เปิดให้บริการจะแสดงให้คนไข้เลือกจองบน LINE LIFF ทันที</div></div>' +
+              '<button type="button" onclick="state.staffTab=\'prices\';state.staffPriceClinicFilter=\'' + selected.id + '\';render()" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">แก้ไขราคา 3 สิทธิ์ →</button>' +
+            '</div>' +
+            '<div class="overflow-x-auto"><table class="w-full text-left"><thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200"><tr><th class="p-3.5 min-w-[240px]">ชื่อหัตถการ / บริการ</th><th class="p-3.5">ระยะเวลา</th><th class="p-3.5">สถานะ</th><th class="p-3.5 text-right">จัดการ</th></tr></thead><tbody class="divide-y divide-slate-200">' + srvRows + '</tbody></table></div>' +
+
+            '<form onsubmit="createService(event,\'' + selected.id + '\')" class="pt-4 border-t border-slate-200 space-y-3">' +
+              '<div class="font-bold text-sm text-emerald-900">+ เพิ่มหัตถการใหม่ใน ' + selected.name + '</div>' +
+              '<div class="grid sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end text-sm">' +
+                '<div class="lg:col-span-2"><label class="font-bold text-slate-700 block mb-1 text-xs">ชื่อหัตถการ *</label><input id="new-srv-name" placeholder="เช่น เคลือบหลุมร่องฟัน, ใส่ฟันเทียม" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" required /></div>' +
+                '<div><label class="font-bold text-slate-700 block mb-1 text-xs">ระยะเวลา (นาที)</label><input id="new-srv-dur" type="number" min="10" max="240" value="30" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono" /></div>' +
+                '<div><label class="font-bold text-amber-900 block mb-1 text-xs">บัตรทอง (UC)</label><input id="new-srv-uc" value="ฟรี (ตามสิทธิ์)" class="w-full px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/40 text-xs" /></div>' +
+                '<div><label class="font-bold text-sky-900 block mb-1 text-xs">จ่ายตรง (CSCD)</label><input id="new-srv-cscd" value="เบิกได้ตามสิทธิ์" class="w-full px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/40 text-xs" /></div>' +
+                '<div><label class="font-bold text-indigo-900 block mb-1 text-xs">ประกันสังคม (SSO)</label><input id="new-srv-sso" value="เบิกได้ (วงเงิน 900 บ./ปี)" class="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/40 text-xs" /></div>' +
+              '</div>' +
+              '<div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm">+ เพิ่มหัตถการ</button></div>' +
+            '</form>' +
+          '</div>' +
+        '</div>';
+      }
+
+      return '<div class="space-y-5">' +
+        '<div class="flex flex-wrap items-center justify-between gap-3">' +
+          '<div class="text-sm font-bold text-slate-700">เลือกคลินิกที่ต้องการจัดการ (' + allClinics.length + ' คลินิก)</div>' +
+          '<button type="button" onclick="state.staffShowNewClinicForm=!state.staffShowNewClinicForm;render()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm">' + (state.staffShowNewClinicForm ? 'ซ่อนฟอร์มตั้งคลินิก' : '+ ตั้งคลินิกใหม่') + '</button>' +
+        '</div>' +
+        newClinicForm +
+        '<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">' + clinicCards + '</div>' +
+        detailPanel +
+      '</div>';
+    }
+
+    function renderStaffPrices(d) {
+      const svcs = d.services || [];
+      const clinics = d.clinics || [];
+      const filteredSvcs = svcs.filter(function(s) {
+        return state.staffPriceClinicFilter === 'ALL' || s.clinicId === state.staffPriceClinicFilter;
+      });
+      const clinicPills = '<button type="button" onclick="state.staffPriceClinicFilter=\'ALL\';render()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ' + (state.staffPriceClinicFilter === 'ALL' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200') + '">ทุกคลินิก (' + svcs.length + ')</button>' +
+        clinics.map(function(c) {
+          const active = state.staffPriceClinicFilter === c.id;
+          return '<button type="button" onclick="state.staffPriceClinicFilter=\'' + c.id + '\';render()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ' + (active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200') + '">' + c.name + '</button>';
+        }).join('');
+
+      const rows = filteredSvcs.map(function(s) {
+        return '<tr class="hover:bg-slate-50">' +
+          '<td class="p-3.5"><div class="font-bold text-sm text-slate-900">' + s.name + '</div><div class="text-xs text-slate-500">' + s.clinicName + '</div></td>' +
+          '<td class="p-3.5"><input id="puc_' + s.id + '" value="' + (s.priceUc || '') + '" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-sm font-medium" /></td>' +
+          '<td class="p-3.5"><input id="pcscd_' + s.id + '" value="' + (s.priceCscd || '') + '" class="w-full px-3 py-2 rounded-xl border border-sky-300 bg-sky-50/40 text-sm font-medium" /></td>' +
+          '<td class="p-3.5"><input id="psso_' + s.id + '" value="' + (s.priceSso || '') + '" class="w-full px-3 py-2 rounded-xl border border-indigo-300 bg-indigo-50/40 text-sm font-medium" /></td>' +
+        '</tr>';
+      }).join('');
+
+      return '<form onsubmit="saveServicePrices(event)" class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">' +
+        '<div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">' +
+          '<div><div class="font-bold text-lg text-slate-900">จัดการอัตราค่าบริการ (3 สิทธิ์การรักษา)</div><div class="text-xs text-slate-500 mt-0.5">เมื่อกดบันทึก ราคาจะอัปเดตบนหน้า LINE LIFF ของคนไข้ทันที</div></div>' +
+          '<button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm">บันทึกราคาทั้งหมด</button>' +
+        '</div>' +
+        '<div class="flex flex-wrap gap-1.5">' + clinicPills + '</div>' +
+        '<div class="overflow-x-auto"><table class="w-full text-left"><thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200"><tr><th class="p-3.5 min-w-[210px]">รายการหัตถการ</th><th class="p-3.5 min-w-[170px] text-amber-900">บัตรทอง (UC)</th><th class="p-3.5 min-w-[170px] text-sky-900">จ่ายตรง (CSCD)</th><th class="p-3.5 min-w-[170px] text-indigo-900">ประกันสังคม (SSO)</th></tr></thead><tbody class="divide-y divide-slate-200">' + rows + '</tbody></table></div>' +
+      '</form>';
+    }
+
+    function fillStaffCreds(u, p) {
+      const iu = document.getElementById('login-u');
+      const ip = document.getElementById('login-p');
+      if (iu) iu.value = u;
+      if (ip) ip.value = p;
+    }
+
+    function renderStaff() {
+      if (!state.staffUser) {
+        return '<div class="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-teal-950 flex items-center justify-center p-5">' +
+          '<div class="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200/20">' +
+            '<div class="bg-gradient-to-r from-teal-700 to-emerald-700 text-white p-7">' +
+              '<button onclick="go(\'home\')" class="text-xs text-teal-100 hover:text-white mb-3 font-semibold">← กลับหน้าหลัก</button>' +
+              '<div class="flex items-center gap-3.5"><img src="/icon.png" alt="Chokchai Dent Booking" class="w-14 h-14 rounded-2xl bg-white p-0.5 shadow-md shrink-0 object-cover" /><div><div class="inline-block px-2.5 py-0.5 rounded-full bg-white/15 text-xs font-bold mb-1">HCODE 10876</div><h1 class="text-2xl font-bold leading-tight">Chokchai Dent Booking</h1></div></div>' +
+              '<p class="text-sm text-teal-100 mt-0.5">โรงพยาบาลโชคชัย • Staff Portal (HCODE 10876)</p>' +
+            '</div>' +
+            '<div class="p-7 space-y-5">' +
+              '<a href="/api/auth/provider-id" class="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm block text-center shadow-sm transition">เข้าสู่ระบบด้วย PROVIDER ID (MOPH)</a>' +
+              '<div class="relative flex items-center justify-center"><div class="border-t border-slate-200 w-full"></div><span class="bg-white px-3 text-xs text-slate-400 shrink-0">หรือบัญชีเจ้าหน้าที่</span><div class="border-t border-slate-200 w-full"></div></div>' +
+              '<form onsubmit="handleStaffLogin(event)" class="space-y-3.5">' +
+                '<div><label class="text-xs font-bold text-slate-600 block mb-1">ชื่อผู้ใช้ (Username)</label><input id="login-u" value="admin" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:outline-none text-base" placeholder="Username" required /></div>' +
+                '<div><label class="text-xs font-bold text-slate-600 block mb-1">รหัสผ่าน (Password)</label><input id="login-p" type="password" value="admin1234" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:outline-none text-base" placeholder="Password" required /></div>' +
+                '<button type="submit" class="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base shadow-sm transition">เข้าสู่ระบบ</button>' +
+              '</form>' +
+              '<div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">' +
+                '<div class="text-xs font-bold text-slate-500">เลือกกรอกบัญชีด่วน:</div>' +
+                '<div class="flex flex-wrap gap-2">' +
+                  '<button type="button" onclick="fillStaffCreds(\'admin\',\'admin1234\')" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-teal-500 text-xs font-bold text-slate-700">Admin (ผู้ดูแล)</button>' +
+                  '<button type="button" onclick="fillStaffCreds(\'dr.sutthipol\',\'dentist1234\')" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-teal-500 text-xs font-bold text-slate-700">ทพ.สุทธิพล</button>' +
+                  '<button type="button" onclick="fillStaffCreds(\'dr.bowornlak\',\'dentist1234\')" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-teal-500 text-xs font-bold text-slate-700">ทพญ.บวรลักษณ์</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }
+
+      const d = state.staffDash || { metrics: {}, appointments: [], hospital: {}, dentists: [], allDentists: [], clinics: [], slotDates: [], upcomingSlots: [], services: [] };
+      const pageMeta = {
+        daily: ['ตารางนัดรวมรายวัน', 'ดูภาพรวมคนไข้นัดแต่ละวัน แยกตามทันตแพทย์ พร้อมเช็กอินได้ทันที'],
+        list: ['รายการนัดหมายทั้งหมด', 'ค้นหา กรองสถานะ และจัดการรายการนัดหมายทั้งหมดของคลินิก'],
+        clinics: ['คลินิก & หัตถการ', 'ตั้งคลินิกใหม่ แก้ไขรายละเอียด และกำหนดรายการหัตถการที่ทำได้ในแต่ละคลินิก'],
+        dentists: ['ทันตแพทย์ & เวรคลินิก', 'กำหนดทันตแพทย์ประจำคลินิก สลับเวรรายรอบ และจัดการรายชื่อทันตแพทย์'],
+        prices: ['อัตราค่าบริการ (3 สิทธิ์)', 'ปรับปรุงราคาค่าบริการ บัตรทอง จ่ายตรง และประกันสังคม'],
+        sheets: ['ซิงค์ Google Sheets (นัดปี70)', 'ส่งชื่อคนไข้ที่จองผ่าน LINE ไปเขียนลงช่อง "หมายเหตุ" ของแท็บ เดือน/ปี พ.ศ. อัตโนมัติ'],
+        moph: ['เชื่อมต่อ MOPH Open API', 'ตั้งค่า Token และตรวจสอบประวัติการซิงค์ข้อมูลกับกระทรวงสาธารณสุข'],
+        notifications: ['แจ้งเตือน LINE OA', 'ส่งแจ้งเตือนนัดหมายล่วงหน้าและดูประวัติข้อความที่ส่งผ่าน LINE']
+      };
+      const curMeta = pageMeta[state.staffTab] || pageMeta.daily;
+
+      let content = '';
+      if (state.staffTab === 'daily') content = renderStaffDaily(d);
+      else if (state.staffTab === 'list') content = renderStaffList(d);
+      else if (state.staffTab === 'clinics') content = renderStaffClinics(d);
+      else if (state.staffTab === 'dentists') content = renderStaffDentists(d);
+      else if (state.staffTab === 'prices') content = renderStaffPrices(d);
+      else if (state.staffTab === 'sheets') {
+        const h = d.hospital || {};
+        const connected = !!(h.googleSheetWebhookUrl && h.googleSheetWebhookUrl.startsWith('https://'));
+        const autoOn = h.sheetAutoSync !== 0;
+        const pendingCnt = (d.appointments || []).filter(function(a){ return a.appointmentDate >= (d.today || '') && a.status !== 'CANCELLED' && !a.sheetSyncedAt; }).length;
+        content = '<div class="space-y-5">' +
+          '<div class="rounded-2xl border ' + (connected && autoOn ? 'border-[#BDE5DA] bg-gradient-to-r from-[#ECFDF7] to-[#F5FBF9]' : 'border-amber-200 bg-amber-50/70') + ' p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">' +
+            '<div class="space-y-1">' +
+              '<div class="flex flex-wrap items-center gap-2">' +
+                '<span class="w-2.5 h-2.5 rounded-full ' + (connected && autoOn ? 'bg-[#0F8A73]' : 'bg-amber-500') + '"></span>' +
+                '<span class="font-bold text-base text-slate-900">' + (connected && autoOn ? 'ซิงค์อัตโนมัติต่อเนื่อง: เปิดใช้งานอยู่ (24 ชม.)' : 'ซิงค์อัตโนมัติต่อเนื่อง: หยุดชั่วคราว') + '</span>' +
+                '<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white border border-[#CBE4DC] text-[#0D7A66]">ทันทีเมื่อจอง + ตรวจซ้ำทุก 10 นาที</span>' +
+              '</div>' +
+              '<div class="text-xs sm:text-sm text-slate-600">ซิงค์อัตโนมัติล่าสุด: <b>' + (h.lastSheetSyncAt || 'รอการซิงค์รอบถัดไป') + '</b> • รอซิงค์: <b>' + pendingCnt + ' รายการ</b></div>' +
+            '</div>' +
+            '<button type="button" onclick="toggleAutoSheetSync(' + (!autoOn) + ')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-sm transition ' + (autoOn ? 'bg-white border border-rose-200 text-rose-700 hover:bg-rose-50' : 'bg-[#0F8A73] text-white hover:bg-[#0B715E]') + '">' + (autoOn ? 'หยุดซิงค์อัตโนมัติชั่วคราว' : 'เปิดซิงค์อัตโนมัติ') + '</button>' +
+          '</div>' +
+          '<form onsubmit="saveSheetConfig(event)" class="bg-white rounded-2xl border border-[#D8ECE5] p-6 space-y-5 shadow-sm">' +
+            '<div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">' +
+              '<div>' +
+                '<div class="flex items-center gap-2"><div class="font-bold text-lg text-slate-900">เชื่อมต่อ Google Sheets อัตโนมัติ (นัดปี70)</div><span class="px-2.5 py-0.5 rounded-full text-xs font-bold ' + (connected ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800') + '">' + (connected ? 'เชื่อมต่อแล้ว' : 'ยังไม่ตั้งค่า URL') + '</span></div>' +
+                '<div class="text-xs sm:text-sm text-slate-500 mt-1">ทุกครั้งที่คนไข้จองนัด (เช่น 4 ม.ค. 2570) ระบบจะเขียนชื่อ-นามสกุล หัตถการ สิทธิ์ และเบอร์โทรลงช่อง <b>"หมายเหตุ"</b> ในแท็บ <b>1/70</b> แถววันที่ 4 ให้อัตโนมัติ</div>' +
+              '</div>' +
+              '<a href="https://docs.google.com/spreadsheets/d/1Abv5INUEVAcCBD3nC8fFkXFBeYUcL43u-rmaqeXS20c/edit" target="_blank" class="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold">เปิดไฟล์ นัดปี70 ↗</a>' +
+            '</div>' +
+            '<div class="space-y-2">' +
+              '<label class="text-sm font-bold text-slate-700 block">Google Apps Script Web App URL</label>' +
+              '<input id="sheet-webhook-url" value="' + esc(h.googleSheetWebhookUrl || '') + '" placeholder="https://script.google.com/macros/s/AKfycb.../exec" class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-[#0F8A73] focus:outline-none font-mono text-sm" />' +
+              '<div class="text-xs text-slate-500">วางลิงก์ Web App URL ที่ได้จากการกด Deploy ใน Extensions → Apps Script ของไฟล์ นัดปี70</div>' +
+            '</div>' +
+            '<div class="flex flex-wrap items-center justify-between gap-3 pt-1">' +
+              '<div class="flex flex-wrap items-center gap-2">' +
+                '<input id="sheet-test-date" type="date" value="2027-01-04" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />' +
+                '<button type="button" onclick="testSheetSync()" class="px-4 py-2 rounded-xl border border-[#0F8A73] text-[#0F8A73] hover:bg-[#EEF9F5] text-xs font-bold">ทดสอบส่งลงช่องหมายเหตุ</button>' +
+                '<button type="button" onclick="syncAllToSheet()" class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold">ซิงค์นัดที่มีอยู่ทั้งหมด</button>' +
+              '</div>' +
+              '<button type="submit" class="px-6 py-2.5 rounded-xl bg-[#0F8A73] hover:bg-[#0B715E] text-white text-sm font-bold shadow-sm">บันทึกการเชื่อมต่อ</button>' +
+            '</div>' +
+          '</form>' +
+          '<div class="bg-white rounded-2xl border border-[#D8ECE5] p-6 space-y-3 shadow-sm text-sm text-slate-700">' +
+            '<div class="font-bold text-base text-slate-900">รูปแบบข้อความที่จะเขียนลงช่อง "หมายเหตุ" (คอลัมน์ K)</div>' +
+            '<div class="p-3.5 rounded-xl bg-[#F4FBF8] border border-[#D4ECE4] font-mono text-xs sm:text-sm text-[#0D7A66]">[LINE] 08:00-09:00 น. นายสมชาย ใจดี (ขูดหินปูน / บัตรทอง (UC) / โทร 0812345678) #DENT-20270104-123</div>' +
+            '<ul class="list-disc pl-5 space-y-1 text-xs sm:text-sm text-slate-600">' +
+              '<li>แปลงวันที่นัดเป็นชื่อแท็บอัตโนมัติ: เช่น <b>4 ม.ค. 2570</b> → แท็บ <b>1/70</b> แถวที่มีเลข <b>4</b> ในคอลัมน์ B</li>' +
+              '<li>หากวันนั้นมีคนไข้จองหลายคน จะขึ้นบรรทัดใหม่ต่อท้ายในช่องเดิม (ไม่เขียนทับข้อมูลเดิม)</li>' +
+              '<li>หากคนไข้ยกเลิกนัด ระบบจะเติม <b>[ยกเลิก]</b> หน้าบรรทัดของคนไข้คนนั้นให้อัตโนมัติ</li>' +
+            '</ul>' +
+          '</div>' +
+        '</div>';
+      }
+            else if (state.staffTab === 'moph') {
+        const h = d.hospital || {};
+        const logRows = state.mophLogs.length === 0
+          ? '<tr><td colspan="5" class="p-8 text-center text-slate-400 text-sm">ยังไม่มีประวัติการซิงค์ MOPH</td></tr>'
+          : state.mophLogs.map(function(l){
+              return '<tr class="hover:bg-slate-50"><td class="p-3.5 text-xs text-slate-600">' + l.createdAt + '</td><td class="p-3.5 text-xs font-bold">' + l.direction + ' / ' + l.action + '</td><td class="p-3.5 text-xs font-mono">' + (l.bookingCode || '-') + '</td><td class="p-3.5 text-xs font-mono">' + (l.mophAppointmentId || '-') + '</td><td class="p-3.5 text-xs font-bold ' + (l.status === 'SUCCESS' ? 'text-emerald-700' : 'text-rose-600') + '">' + l.status + (l.errorMessage ? ' (' + l.errorMessage + ')' : '') + '</td></tr>';
+            }).join('');
+        const mophLive = h.mophMode === 'LIVE' && !!h.hasMophToken;
+        content = '<div class="space-y-5">' +
+          '<div class="rounded-2xl border ' + (mophLive ? 'border-emerald-200 bg-emerald-50/70' : 'border-amber-300 bg-amber-50') + ' p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 shadow-sm">' +
+            '<div class="flex items-start gap-3">' +
+              '<span class="mt-1 w-3 h-3 rounded-full shrink-0 ' + (mophLive ? 'bg-emerald-600' : 'bg-amber-500') + '"></span>' +
+              '<div>' +
+                '<div class="font-bold text-base ' + (mophLive ? 'text-emerald-900' : 'text-amber-950') + '">' + (mophLive ? 'MOPH Appointment Open API: เปิดใช้งานแล้ว (LIVE)' : 'MOPH Appointment Open API: ยังไม่เปิดใช้งาน') + '</div>' +
+                '<div class="text-xs sm:text-sm ' + (mophLive ? 'text-emerald-800' : 'text-amber-800') + ' mt-0.5">' + (mophLive ? 'ระบบกำลังเชื่อมต่อรับ-ส่งข้อมูลนัดหมายกับกระทรวงสาธารณสุขตามปกติ' : 'ขณะนี้อยู่ในโหมดจำลอง (SANDBOX) ยังไม่ได้เชื่อมต่อส่งข้อมูลจริงกับกระทรวงสาธารณสุข — เมื่อได้รับ Bearer Token สามารถกรอกด้านล่างและสลับเป็นโหมด LIVE ได้ทันที') + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<span class="px-3 py-1 rounded-full text-xs font-bold shrink-0 ' + (mophLive ? 'bg-emerald-600 text-white' : 'bg-amber-200 text-amber-950') + '">' + (mophLive ? 'LIVE' : 'ยังไม่เปิดใช้งาน') + '</span>' +
+          '</div>' +
+          '<form onsubmit="saveMophConfig(event)" class="bg-white rounded-2xl border border-slate-200 p-5 space-y-5 shadow-sm">' +
+            '<div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">' +
+              '<div><div class="font-bold text-base text-slate-900">ตั้งค่า MOPH Appointment Open API</div><div class="text-xs text-slate-500 mt-0.5">เชื่อมต่อกับ moph-appointment-cms.moph.go.th</div></div>' +
+              '<div class="flex flex-wrap gap-2">' +
+                '<button type="button" onclick="mophAction(\'TEST\')" class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-bold">ทดสอบเชื่อมต่อ</button>' +
+                '<button type="button" onclick="mophAction(\'PULL\')" class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold">Pull จาก MOPH</button>' +
+                '<button type="button" onclick="mophAction(\'PUSH_PENDING\')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">Push นัดค้างส่ง</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">' +
+              '<div><label class="font-bold text-slate-700 block mb-1">HCODE (5 หลัก)</label><input id="moph-hcode" value="' + (h.hcode || '10876') + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm" /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">โหมดการทำงาน</label><select id="moph-mode" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold"><option value="SANDBOX"' + (h.mophMode !== 'LIVE' ? ' selected' : '') + '>SANDBOX (จำลอง)</option><option value="LIVE"' + (h.mophMode === 'LIVE' ? ' selected' : '') + '>LIVE (เชื่อมต่อจริง)</option></select></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">Base URL</label><input id="moph-url" value="' + (h.mophApiBaseUrl || 'https://moph-appointment-cms.moph.go.th/api/v1') + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm" /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">Push Path</label><input id="moph-push" value="' + (h.mophPushPath || '/appointments') + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm" /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">Pull Path</label><input id="moph-pull" value="' + (h.mophPullPath || '/appointments/sync') + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm" /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">Bearer Token ' + (h.hasMophToken ? '<span class="text-emerald-700">(บันทึกแล้ว)</span>' : '<span class="text-amber-600">(ยังไม่ระบุ)</span>') + '</label><input id="moph-token" type="password" placeholder="วาง MOPH Open API Token" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm" /></div>' +
+            '</div>' +
+            '<div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold">บันทึกการตั้งค่า MOPH</button></div>' +
+          '</form>' +
+          '<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">' +
+            '<div class="font-bold text-base text-slate-900">ประวัติการซิงค์ล่าสุด (Sync Logs)</div>' +
+            '<div class="overflow-x-auto"><table class="w-full text-left"><thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200"><tr><th class="p-3.5">เวลา</th><th class="p-3.5">ทิศทาง</th><th class="p-3.5">รหัสนัด</th><th class="p-3.5">MOPH ID</th><th class="p-3.5">ผลลัพธ์</th></tr></thead><tbody class="divide-y divide-slate-200">' + logRows + '</tbody></table></div>' +
+          '</div>' +
+        '</div>';
+      } else if (state.staffTab === 'notifications') {
+        const nRows = state.notifLogs.length === 0
+          ? '<div class="p-8 text-center text-slate-400 text-sm">ยังไม่มีประวัติการส่งแจ้งเตือน</div>'
+          : state.notifLogs.map(function(n){
+              return '<div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-wrap justify-between items-center gap-2"><div><div class="font-bold text-sm text-slate-900">' + n.title + ' <span class="text-xs font-normal text-slate-500">(' + n.type + ')</span></div>' + (n.errorMessage ? '<div class="text-xs text-rose-600 mt-0.5">' + n.errorMessage + '</div>' : '') + '</div><span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 text-xs font-bold shrink-0">' + n.status + '</span></div>';
+            }).join('');
+        content = '<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">' +
+          '<div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">' +
+            '<div><div class="font-bold text-base text-slate-900">LINE Messaging & Flex Notification</div><div class="text-xs text-slate-500 mt-0.5">สถานะปัจจุบัน: โหมด <b class="text-emerald-700">' + ((d.hospital && d.hospital.lineMode) || 'LIVE') + '</b> (CHOKCHAI DENT • @615bscwo)</div></div>' +
+            '<button onclick="triggerReminders()" class="px-4 py-2.5 rounded-xl bg-[#06C755] hover:bg-[#05a847] text-white text-sm font-bold shadow-sm">ส่งแจ้งเตือนนัดวันพรุ่งนี้ทันที</button>' +
+          '</div>' +
+          '<div class="space-y-2.5">' + nRows + '</div>' +
+        '</div>';
+      }
+
+      const navItem = function(id, label, iconPath, count) {
+        const active = state.staffTab === id;
+        return '<button type="button" onclick="state.staffTab=\'' + id + '\';render()" class="w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-bold transition ' + (active ? 'bg-[#E6F6F2] text-[#0D7A66] border border-[#C2E7DC] shadow-sm' : 'text-slate-600 hover:bg-[#F4FAF8] hover:text-slate-900 border border-transparent') + '">' +
+          '<span class="flex items-center gap-2.5 truncate"><svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">' + iconPath + '</svg><span class="truncate">' + label + '</span></span>' +
+          (count !== undefined ? '<span class="px-2 py-0.5 rounded-full text-xs ' + (active ? 'bg-[#0F8A73] text-white' : 'bg-slate-100 text-slate-600') + '">' + count + '</span>' : '') +
+        '</button>';
+      };
+
+      const mobileNavBtn = function(id, label) {
+        const active = state.staffTab === id;
+        return '<button type="button" onclick="state.staffTab=\'' + id + '\';render()" class="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ' + (active ? 'bg-[#0F8A73] text-white shadow-sm' : 'bg-white border border-[#D8ECE5] text-slate-700') + '">' + label + '</button>';
+      };
+
+      const activeCnt = (d.metrics && d.metrics.totalActive) || 0;
+      const docCnt = (d.allDentists || d.dentists || []).length;
+      const clinicCnt = (d.allClinics || d.clinics || []).length;
+
+      return '<div class="min-h-screen bg-[#F4F9F8] flex flex-col lg:flex-row">' +
+        '<aside class="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-[#DCECE6] min-h-screen sticky top-0 h-screen">' +
+          '<div class="p-4 border-b border-[#E5F2ED] bg-gradient-to-br from-[#F0FBF7] to-white">' +
+            '<div class="flex items-center gap-2.5">' +
+              '<img src="/icon.png" alt="Chokchai Dent Booking" class="w-10 h-10 rounded-xl shadow-sm shrink-0 object-cover border border-[#DCECE6]" />' +
+              '<div class="min-w-0">' +
+                '<div class="font-bold text-sm text-slate-900 truncate">Chokchai Dent Booking</div>' +
+                '<div class="text-[11px] font-bold text-[#0F8A73]">รพ.โชคชัย • HCODE 10876</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="mt-2.5 px-2.5 py-1.5 rounded-xl bg-white border border-[#DCECE6] text-xs text-slate-600 truncate">' + state.staffUser.fullName + '</div>' +
+          '</div>' +
+          '<nav class="flex-1 p-3.5 space-y-5 overflow-y-auto">' +
+            '<div class="space-y-1">' +
+              '<div class="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">งานบริการประจำวัน</div>' +
+              navItem('daily', 'ปฏิทิน & ตารางนัด', '<path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>', activeCnt) +
+              navItem('list', 'รายการนัดทั้งหมด', '<path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>') +
+            '</div>' +
+            '<div class="space-y-1">' +
+              '<div class="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">จัดการคลินิก</div>' +
+              navItem('clinics', 'คลินิก & หัตถการ', '<path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>', clinicCnt) +
+              navItem('dentists', 'ทันตแพทย์ & เวรคลินิก', '<path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>', docCnt) +
+              navItem('prices', 'อัตราค่าบริการ (3 สิทธิ์)', '<path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>') +
+            '</div>' +
+            '<div class="space-y-1">' +
+              '<div class="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">การเชื่อมต่อระบบ</div>' +
+              navItem('sheets', 'ซิงค์ Google Sheets', '<path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>') +
+              navItem('moph', 'เชื่อมต่อ MOPH API', '<path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>', (d.hospital && d.hospital.mophMode === 'LIVE' && d.hospital.hasMophToken) ? 'LIVE' : 'ยังไม่เปิด') +
+              navItem('notifications', 'แจ้งเตือน LINE', '<path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>') +
+            '</div>' +
+          '</nav>' +
+          '<div class="p-3.5 border-t border-[#E5F2ED] space-y-2">' +
+            '<button onclick="go(\'liff\')" class="w-full py-2.5 px-3 rounded-xl bg-[#E6F6F2] hover:bg-[#D5EFE8] text-[#0D7A66] border border-[#C2E7DC] text-xs font-bold transition">เปิดหน้าคนไข้ (LINE LIFF) →</button>' +
+            '<button onclick="handleLogout()" class="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 text-xs font-bold transition">ออกจากระบบ</button>' +
+          '</div>' +
+        '</aside>' +
+
+        '<div class="flex-1 min-w-0 flex flex-col">' +
+          '<header class="lg:hidden bg-white border-b border-[#DCECE6] px-4 py-3 flex items-center justify-between gap-2">' +
+            '<div class="flex items-center gap-2.5"><img src="/icon.png" alt="Chokchai Dent Booking" class="w-9 h-9 rounded-xl shadow-sm shrink-0 object-cover border border-[#DCECE6]" /><div><div class="font-bold text-sm text-slate-900">Chokchai Dent Booking</div><div class="text-[11px] text-[#0F8A73] font-semibold">' + state.staffUser.fullName + '</div></div></div>' +
+            '<div class="flex items-center gap-1.5"><button onclick="go(\'liff\')" class="px-3 py-1.5 rounded-xl bg-[#0F8A73] text-white text-xs font-bold">หน้าคนไข้</button><button onclick="handleLogout()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">ออก</button></div>' +
+          '</header>' +
+          '<div class="lg:hidden bg-white border-b border-[#E5F2ED] px-4 py-2.5 flex gap-2 overflow-x-auto">' +
+            mobileNavBtn('daily', 'ปฏิทินนัด') +
+            mobileNavBtn('list', 'นัดทั้งหมด') +
+            mobileNavBtn('clinics', 'คลินิก & หัตถการ') +
+            mobileNavBtn('dentists', 'ทันตแพทย์ & เวร') +
+            mobileNavBtn('prices', 'ราคา 3 สิทธิ์') +
+            mobileNavBtn('sheets', 'Google Sheets') +
+            mobileNavBtn('moph', (d.hospital && d.hospital.mophMode === 'LIVE' && d.hospital.hasMophToken) ? 'MOPH API (LIVE)' : 'MOPH API (ยังไม่เปิด)') +
+            mobileNavBtn('notifications', 'แจ้งเตือน LINE') +
+          '</div>' +
+
+          '<div class="bg-white/90 backdrop-blur border-b border-[#DCECE6] px-5 sm:px-7 py-4 flex flex-wrap items-center justify-between gap-3">' +
+            '<div class="flex items-center gap-3">' +
+              '<div class="hidden sm:flex w-10 h-10 rounded-xl bg-gradient-to-br from-[#0F8A73] to-[#059669] text-white items-center justify-center font-bold text-sm shadow-sm">✓</div>' +
+              '<div><div class="flex items-center gap-2"><h1 class="text-lg sm:text-xl font-bold text-slate-900">' + curMeta[0] + '</h1><span class="hidden sm:inline-block px-2.5 py-0.5 rounded-full bg-[#E6F6F2] text-[#0D7A66] text-xs font-bold">บริการออนไลน์</span></div><p class="text-xs sm:text-sm text-slate-500 mt-0.5">' + curMeta[1] + '</p></div>' +
+            '</div>' +
+            '<div class="flex items-center gap-2">' +
+              '<button type="button" onclick="loadStaffData().then(function(){ render(); toast(\'อัปเดตข้อมูลล่าสุดแล้ว\'); })" class="px-4 py-2 rounded-xl border border-[#CBE4DC] bg-white hover:bg-[#F2FAF7] text-[#0D7A66] text-xs sm:text-sm font-bold shadow-sm">รีเฟรชข้อมูล</button>' +
+            '</div>' +
+          '</div>' +
+
+          '<main class="p-4 sm:p-6 lg:p-7 max-w-7xl w-full mx-auto flex-1">' +
+            content +
+          '</main>' +
+        '</div>' +
+      '</div>';
+    }
+    function renderLoadingSkeleton() {
+      return '<div class="min-h-screen bg-[#F4F9F8] flex items-center justify-center p-6"><div class="w-full max-w-md bg-white rounded-3xl border border-[#D8ECE5] p-6 shadow-sm space-y-4"><div class="flex items-center gap-3"><img src="/icon.png" alt="Chokchai Dent Booking" class="w-12 h-12 rounded-2xl shadow-sm shrink-0 object-cover" /><div class="space-y-1.5 flex-1"><div class="h-4 w-44 rounded-lg skeleton"></div><div class="h-3 w-28 rounded-lg skeleton"></div></div></div><div class="h-24 rounded-2xl skeleton"></div><div class="grid grid-cols-2 gap-3"><div class="h-16 rounded-2xl skeleton"></div><div class="h-16 rounded-2xl skeleton"></div></div><div class="text-center text-xs font-semibold text-[#0F766E]">กำลังเชื่อมต่อ Chokchai Dent Booking...</div></div></div>';
+    }
+
+    function render() {
+      const root = document.getElementById('root');
+      if (state.loading && state.route !== 'home') {
+        root.innerHTML = renderLoadingSkeleton();
+        return;
+      }
+      if (state.route === 'home') root.innerHTML = renderHome();
+      else if (state.route === 'liff') root.innerHTML = renderLiff();
+      else if (state.route === 'staff') root.innerHTML = renderStaff();
+    }
+
+    (async function() {
+      state.loading = true;
+      render();
+      try {
+        if (state.route === 'liff') await loadLiffData();
+        if (state.route === 'staff') await loadStaffSession();
+      } catch (e) {
+        toast('โหลดข้อมูลไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ', 'error');
+      } finally {
+        state.loading = false;
+        render();
+      }
+    })();
+  </script>
+</body>
+</html>

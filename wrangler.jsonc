@@ -2,12 +2,22 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "dentcc",
   "main": "cloudflare/worker.js",
-  "compatibility_date": "2026-12-08",
+  "compatibility_date": "2026-03-01",
   "observability": {
     "enabled": true,
     "traces": {
       "enabled": true
     }
+  },
+  "rules": [
+    {
+      "type": "Text",
+      "globs": ["**/*.html"],
+      "fallthrough": true
+    }
+  ],
+  "triggers": {
+    "crons": ["*/10 * * * *"]
   },
   "d1_databases": [
     {
