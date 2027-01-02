@@ -135,7 +135,7 @@ async function sendLineNotification(db, type, lineUserId, appt, hospitalName) {
       body: {
         type: "box",
         layout: "vertical",
-        spacing: "md",
+        spacing: "sm",
         paddingAll: "20px",
         contents: [
           {
@@ -144,6 +144,12 @@ async function sendLineNotification(db, type, lineUserId, appt, hospitalName) {
               { type: "text", text: String(appt.bookingCode || "-"), color: "#0F172A", size: "sm", weight: "bold", flex: 3 },
             ],
           },
+          ...(appt.patientName ? [{
+            type: "box", layout: "horizontal", contents: [
+              { type: "text", text: "ผู้รับบริการ", color: "#64748B", size: "sm", flex: 2 },
+              { type: "text", text: String(appt.patientName), color: "#0F172A", size: "sm", weight: "bold", flex: 3, wrap: true },
+            ],
+          }] : []),
           {
             type: "box", layout: "horizontal", contents: [
               { type: "text", text: "วันที่นัด", color: "#64748B", size: "sm", flex: 2 },
@@ -156,6 +162,18 @@ async function sendLineNotification(db, type, lineUserId, appt, hospitalName) {
               { type: "text", text: `${appt.startTime} - ${appt.endTime} น.`, color: "#0F172A", size: "sm", weight: "bold", flex: 3 },
             ],
           },
+          ...(appt.serviceName ? [{
+            type: "box", layout: "horizontal", contents: [
+              { type: "text", text: "หัตถการ", color: "#64748B", size: "sm", flex: 2 },
+              { type: "text", text: String(appt.serviceName), color: "#0F172A", size: "sm", weight: "bold", flex: 3, wrap: true },
+            ],
+          }] : []),
+          ...(appt.healthRight ? [{
+            type: "box", layout: "horizontal", contents: [
+              { type: "text", text: "สิทธิ์", color: "#64748B", size: "sm", flex: 2 },
+              { type: "text", text: String(appt.healthRight), color: "#4338CA", size: "sm", weight: "bold", flex: 3, wrap: true },
+            ],
+          }] : []),
           {
             type: "button",
             style: "primary",
@@ -544,8 +562,6 @@ async function handleApi(request, env, url) {
     }
 
     const cfg = await db.prepare("SELECT hospitalName FROM HospitalConfig WHERE id = 'default'").first();
-    const apptRow = await db.prepare("SELECT * FROM Appointment WHERE id = ?").bind(apptId).first();
-    const lineRes = await sendLineNotification(db, "CONFIRM", body.lineUserId || patient.lineUserId, apptRow, cfg?.hospitalName || "โรงพยาบาลโชคชัย");
     const mophRes = await pushToMoph(db, apptId, "CREATE");
 
     const finalAppt = await db
@@ -559,6 +575,8 @@ async function handleApi(request, env, url) {
       .bind(apptId)
       .first();
 
+    const lineRes = await sendLineNotification(db, "CONFIRM", body.lineUserId || patient.lineUserId, finalAppt, cfg?.hospitalName || "โรงพยาบาลโชคชัย");
+
     const sheetSync = await syncToGoogleSheet(db, "BOOK", finalAppt);
     if (sheetSync && sheetSync.ok) {
       await db.prepare("UPDATE Appointment SET sheetSyncedAt = ? WHERE id = ?").bind(thaiNow(), apptId).run();
@@ -566,6 +584,15 @@ async function handleApi(request, env, url) {
     }
 
     return json({ appointment: finalAppt, mophSync: mophRes, lineNotification: lineRes, sheetSync }, 201);
+  }
+
+  // 3b. Public: Returning Patient Auto-Fill Lookup by Valid 13-Digit CID
+  if (path === "/api/patients/lookup" && method === "GET") {
+    const cid = String(url.searchParams.get("cid") || "").replace(/\D/g, "");
+    if (!validateThaiCID(cid)) return json({ found: false });
+    const p = await db.prepare("SELECT fullName, phone, healthRight FROM Patient WHERE cid = ? LIMIT 1").bind(cid).first();
+    if (!p) return json({ found: false });
+    return json({ found: true, fullName: p.fullName, phone: p.phone, healthRight: p.healthRight });
   }
 
   // 4. Public: My Appointments
@@ -589,25 +616,46 @@ async function handleApi(request, env, url) {
     return json({ appointments: results });
   }
 
-  // 5. Update Appointment Status / Cancel
+  // 5. Update Appointment Status / Cancel / Real Reschedule to New Slot
   const apptMatch = path.match(/^\/api\/appointments\/([^/]+)$/);
   if (apptMatch && method === "PATCH") {
     const id = apptMatch[1];
     const body = await request.json();
     const existing = await db
-      .prepare("SELECT a.*, p.lineUserId FROM Appointment a JOIN Patient p ON a.patientId = p.id WHERE a.id = ?")
+      .prepare(`SELECT a.*, p.lineUserId, p.fullName as patientName, p.lineDisplayName, p.phone, p.healthRight, c.name as clinicName, s.name as serviceName
+                FROM Appointment a
+                JOIN Patient p ON a.patientId = p.id
+                JOIN Clinic c ON a.clinicId = c.id
+                JOIN DentalService s ON a.serviceId = s.id
+                WHERE a.id = ?`)
       .bind(id)
       .first();
     if (!existing) return json({ error: "ไม่พบรายการนัดหมาย" }, 404);
 
-    if (body.status === "CANCELLED" && existing.status !== "CANCELLED") {
-      await db.prepare("UPDATE AppointmentSlot SET bookedCount = MAX(0, bookedCount - 1) WHERE id = ?").bind(existing.slotId).run();
-    }
+    let movedToNewSlot = false;
+    if (body.newSlotId && body.newSlotId !== existing.slotId) {
+      const newSlot = await db.prepare("SELECT * FROM AppointmentSlot WHERE id = ?").bind(String(body.newSlotId)).first();
+      if (!newSlot || newSlot.status !== "OPEN") return json({ error: "รอบเวลาใหม่ที่เลือกปิดให้บริการแล้ว" }, 409);
+      const resv = await db.prepare("UPDATE AppointmentSlot SET bookedCount = bookedCount + 1 WHERE id = ? AND status = 'OPEN' AND bookedCount < maxQuota").bind(newSlot.id).run();
+      if (!resv.meta || resv.meta.changes !== 1) return json({ error: "รอบเวลาใหม่ที่เลือกเต็มแล้ว กรุณาเลือกรอบอื่น" }, 409);
 
-    await db
-      .prepare("UPDATE Appointment SET status = COALESCE(?, status), rescheduleReason = COALESCE(?, rescheduleReason) WHERE id = ?")
-      .bind(body.status || null, body.rescheduleReason || null, id)
-      .run();
+      if (existing.status !== "CANCELLED") {
+        await db.prepare("UPDATE AppointmentSlot SET bookedCount = MAX(0, bookedCount - 1) WHERE id = ?").bind(existing.slotId).run();
+      }
+      await db
+        .prepare("UPDATE Appointment SET slotId = ?, clinicId = ?, dentistId = ?, appointmentDate = ?, startTime = ?, endTime = ?, status = 'RESCHEDULED', rescheduleReason = ?, sheetSyncedAt = NULL WHERE id = ?")
+        .bind(newSlot.id, newSlot.clinicId, newSlot.dentistId, newSlot.date, newSlot.startTime, newSlot.endTime, body.rescheduleReason || "เลื่อนนัดโดยเจ้าหน้าที่", id)
+        .run();
+      movedToNewSlot = true;
+    } else {
+      if (body.status === "CANCELLED" && existing.status !== "CANCELLED") {
+        await db.prepare("UPDATE AppointmentSlot SET bookedCount = MAX(0, bookedCount - 1) WHERE id = ?").bind(existing.slotId).run();
+      }
+      await db
+        .prepare("UPDATE Appointment SET status = COALESCE(?, status), rescheduleReason = COALESCE(?, rescheduleReason) WHERE id = ?")
+        .bind(body.status || null, body.rescheduleReason || null, id)
+        .run();
+    }
 
     const updated = await db
       .prepare(`SELECT a.*, p.fullName as patientName, p.lineDisplayName, p.cid, p.phone, p.healthRight, c.name as clinicName, s.name as serviceName, u.fullName as dentistName
@@ -622,7 +670,15 @@ async function handleApi(request, env, url) {
     const cfg = await db.prepare("SELECT hospitalName FROM HospitalConfig WHERE id = 'default'").first();
 
     let sheetSync = null;
-    if (body.status === "CANCELLED") {
+    if (movedToNewSlot) {
+      await syncToGoogleSheet(db, "CANCEL", existing);
+      sheetSync = await syncToGoogleSheet(db, "BOOK", updated);
+      if (sheetSync && sheetSync.ok) {
+        await db.prepare("UPDATE Appointment SET sheetSyncedAt = ? WHERE id = ?").bind(thaiNow(), updated.id).run();
+      }
+      await sendLineNotification(db, "RESCHEDULE", existing.lineUserId, updated, cfg?.hospitalName || "โรงพยาบาลโชคชัย");
+      await pushToMoph(db, id, "UPDATE");
+    } else if (body.status === "CANCELLED") {
       await sendLineNotification(db, "CANCEL", existing.lineUserId, updated, cfg?.hospitalName || "โรงพยาบาลโชคชัย");
       await pushToMoph(db, id, "CANCEL");
       sheetSync = await syncToGoogleSheet(db, "CANCEL", updated);

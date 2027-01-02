@@ -77,6 +77,9 @@
       notifLogs: [],
       loading: true,
       submitting: false,
+      myCidSearch: '',
+      staffWalkinOpen: false,
+      staffRescheduleAppt: null,
       liffInitialized: false,
       liffLoggedIn: false,
       lineProfile: { userId: 'U_DEMO_PATIENT_001', displayName: 'สมหญิง ใจงาม (Demo)', isDemo: true },
@@ -248,6 +251,22 @@
       }
       const btn = document.getElementById('book-submit-btn');
       if (btn) btn.disabled = !(ok && state.draft.slotId);
+      if (ok && !state.draft.fullName) {
+        safeFetch('/api/patients/lookup?cid=' + clean).then(function(r) {
+          if (r.ok && r.data && r.data.found) {
+            state.draft.fullName = r.data.fullName || state.draft.fullName;
+            state.draft.phone = r.data.phone || state.draft.phone;
+            if (r.data.healthRight) state.draft.healthRight = r.data.healthRight;
+            const fnEl = document.getElementById('book-fullname-input');
+            const phEl = document.getElementById('book-phone-input');
+            const hrEl = document.getElementById('book-right-select');
+            if (fnEl && !fnEl.value) fnEl.value = state.draft.fullName;
+            if (phEl && !phEl.value) phEl.value = state.draft.phone;
+            if (hrEl && r.data.healthRight) hrEl.value = r.data.healthRight;
+            toast('พบข้อมูลเดิมของท่านและกรอกให้อัตโนมัติแล้ว');
+          }
+        });
+      }
     }
 
     function maskCID(raw) {
@@ -769,6 +788,125 @@
       render();
     }
 
+    async function lookupMyByCid(e) {
+      e.preventDefault();
+      const el = document.getElementById('my-cid-search');
+      const cid = String((el && el.value) || '').replace(/\D/g, '');
+      if (!validateThaiCID(cid)) { toast('กรุณากรอกเลขบัตรประชาชน 13 หลักให้ถูกต้อง', 'error'); return; }
+      state.myCidSearch = cid;
+      const r = await safeFetch('/api/appointments/my?cid=' + encodeURIComponent(cid));
+      if (!r.ok) { toast(r.data.error || 'ค้นหาไม่สำเร็จ', 'error'); return; }
+      state.myAppointments = r.data.appointments || [];
+      toast('พบรายการนัดหมาย ' + state.myAppointments.length + ' รายการ');
+      render();
+    }
+
+    function openWalkinModal() {
+      state.staffWalkinOpen = true;
+      render();
+    }
+
+    async function submitWalkinBook(e) {
+      e.preventDefault();
+      const cid = String(document.getElementById('wk-cid').value || '').replace(/\D/g, '');
+      if (!validateThaiCID(cid)) { toast('เลขบัตรประชาชน 13 หลักไม่ถูกต้อง', 'error'); return; }
+      const body = {
+        clinicId: document.getElementById('wk-clinic').value,
+        serviceId: document.getElementById('wk-service').value,
+        slotId: document.getElementById('wk-slot').value,
+        cid: cid,
+        fullName: document.getElementById('wk-name').value.trim(),
+        phone: document.getElementById('wk-phone').value.trim(),
+        healthRight: document.getElementById('wk-right').value,
+        symptoms: document.getElementById('wk-symptoms').value.trim(),
+        anyDentist: true,
+        source: 'STAFF_COUNTER'
+      };
+      if (!body.slotId) { toast('กรุณาเลือกรอบเวลาที่ว่าง', 'error'); return; }
+      const r = await safeFetch('/api/appointments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!r.ok) { toast(r.data.error || 'บันทึกนัดหมายไม่สำเร็จ', 'error'); return; }
+      toast('จองนัดให้ ' + body.fullName + ' เรียบร้อยแล้ว (' + (r.data.appointment ? r.data.appointment.bookingCode : '') + ')');
+      state.staffWalkinOpen = false;
+      await loadStaffData();
+      render();
+    }
+
+    function openRescheduleModal(apptId) {
+      const d = state.staffDash || { appointments: [] };
+      const a = (d.appointments || []).find(function(x){ return x.id === apptId; });
+      if (!a) return;
+      state.staffRescheduleAppt = a;
+      render();
+    }
+
+    async function submitReschedule(e) {
+      e.preventDefault();
+      const a = state.staffRescheduleAppt;
+      if (!a) return;
+      const newSlotId = document.getElementById('rs-slot').value;
+      const reason = document.getElementById('rs-reason').value.trim() || 'เลื่อนนัดโดยเจ้าหน้าที่';
+      if (!newSlotId) { toast('กรุณาเลือกรอบเวลาใหม่', 'error'); return; }
+      const r = await safeFetch('/api/appointments/' + a.id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newSlotId: newSlotId, status: 'RESCHEDULED', rescheduleReason: reason })
+      });
+      if (!r.ok) { toast(r.data.error || 'เลื่อนนัดไม่สำเร็จ', 'error'); return; }
+      toast('เลื่อนนัดหมายและแจ้งเตือนคนไข้เรียบร้อยแล้ว');
+      state.staffRescheduleAppt = null;
+      await loadStaffData();
+      render();
+    }
+
+    function exportStaffCsv() {
+      const d = state.staffDash || { appointments: [] };
+      const targetDate = state.staffTab === 'daily' && state.staffViewMode === 'calendar' ? state.staffCalSelectedDate : '';
+      const rows = (d.appointments || []).filter(function(a) {
+        if (a.status === 'CANCELLED') return false;
+        if (targetDate && a.appointmentDate !== targetDate) return false;
+        return true;
+      });
+      if (rows.length === 0) { toast('ไม่มีรายการนัดหมายสำหรับส่งออก', 'error'); return; }
+      const header = ['รหัสนัด','วันที่นัด','เวลา','ชื่อ-นามสกุล','ชื่อ LINE','เลขบัตรประชาชน','เบอร์โทร','สิทธิ์การรักษา','คลินิก','หัตถการ','ทันตแพทย์','ช่องทาง','สถานะ'];
+      const csvLines = [header.join(',')].concat(rows.map(function(a) {
+        return [a.bookingCode, a.appointmentDate, a.startTime + '-' + a.endTime, a.patientName, a.lineDisplayName || '', "'" + a.cid, "'" + a.phone, a.healthRight || '', a.clinicName || '', a.serviceName || '', a.dentistName || 'ไม่ระบุทันตแพทย์', a.source, a.status]
+          .map(function(v){ return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',');
+      }));
+      const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'chokchai_dent_' + (targetDate || 'all') + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast('ดาวน์โหลดไฟล์ CSV (' + rows.length + ' รายการ) แล้ว');
+    }
+
+    function printDailyQueue() {
+      const d = state.staffDash || { appointments: [], today: '' };
+      const targetDate = state.staffCalSelectedDate || d.today || '';
+      const rows = (d.appointments || []).filter(function(a) {
+        return a.status !== 'CANCELLED' && (!targetDate || a.appointmentDate === targetDate);
+      });
+      const w = window.open('', '_blank', 'width=960,height=720');
+      if (!w) { toast('กรุณาอนุญาต Pop-up เพื่อพิมพ์ใบคิว', 'error'); return; }
+      const trs = rows.length === 0
+        ? '<tr><td colspan="7" style="text-align:center;padding:24px;color:#64748b">ไม่มีรายการนัดหมายในวันที่เลือก</td></tr>'
+        : rows.map(function(a, i) {
+            return '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + a.startTime + '–' + a.endTime + '</td><td><b>' + esc(a.patientName) + '</b><br><small>' + esc(a.phone) + '</small></td><td>' + esc(a.healthRight || '-') + '</td><td>' + esc(a.serviceName) + '</td><td>' + esc(a.dentistName || 'ไม่ระบุ') + '</td><td></td></tr>';
+          }).join('');
+      w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="UTF-8"><title>ใบคิวนัดหมายทันตกรรม ' + targetDate + '</title><style>body{font-family:"Noto Sans Thai",sans-serif;padding:24px;color:#0f172a}h2{margin:0 0 4px}p{margin:0 0 16px;color:#475569;font-size:14px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:left;vertical-align:top}th{background:#f1f5f9}@media print{button{display:none}}</style></head><body>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div><h2>ใบรายชื่อผู้ป่วยนัดหมายทันตกรรม — โรงพยาบาลโชคชัย (10876)</h2><p>วันที่: ' + fmtThaiFullDate(targetDate) + ' • จำนวนทั้งหมด ' + rows.length + ' คน</p></div><button onclick="window.print()" style="padding:8px 16px;background:#0F8A73;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer">สั่งพิมพ์</button></div>' +
+        '<table><thead><tr><th style="width:45px;text-align:center">ลำดับ</th><th style="width:95px">เวลา</th><th>ชื่อ-นามสกุล / เบอร์โทร</th><th>สิทธิ์การรักษา</th><th>หัตถการ</th><th>ทันตแพทย์</th><th style="width:110px">หมายเหตุ/เช็กอิน</th></tr></thead><tbody>' + trs + '</tbody></table></body></html>');
+      w.document.close();
+    }
+
     function openCard(id) {
       state.selectedCard = state.myAppointments.find(function(x){ return x.id === id; });
       state.liffTab = 'card';
@@ -997,16 +1135,17 @@
           '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">1. คลินิกทันตกรรม</label><select onchange="onClinicChange(this.value)" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 bg-white text-base">' + clinicOpts + '</select></div>' +
           '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">2. หัตถการ / บริการ</label><select onchange="state.draft.serviceId=this.value" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 bg-white text-base">' + srvOpts + '</select></div>' +
           renderBookingCalendar() +
-          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">5. สิทธิ์การรักษา *</label><select onchange="state.draft.healthRight=this.value" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 bg-white text-base font-medium">' + rightOpts + '</select></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">5. สิทธิ์การรักษา *</label><select id="book-right-select" onchange="state.draft.healthRight=this.value" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 bg-white text-base font-medium">' + rightOpts + '</select></div>' +
           '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">6. เลขบัตรประชาชน 13 หลัก *</label><input id="book-cid-input" type="tel" value="' + state.draft.cid + '" maxlength="13" inputmode="numeric" pattern="[0-9]*" autocomplete="off" oninput="onCidInput(this)" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-[#0F8A73] focus:outline-none text-base font-mono tracking-wider" required /><div id="cid-status" class="text-sm font-medium mt-1 ' + (cidOk ? 'text-emerald-700' : 'text-rose-600') + '">' + (cidOk ? '✓ เลขบัตรประชาชนถูกต้อง' : (state.draft.cid.length < 13 ? 'กรุณากรอกให้ครบ 13 หลัก (' + state.draft.cid.length + '/13)' : '✕ เลขบัตรประชาชนไม่ถูกต้อง')) + '</div></div>' +
           '<div class="rounded-2xl bg-[#F4FBF8] border border-[#D4ECE4] px-4 py-3 flex items-center justify-between gap-2 text-sm"><span class="font-bold text-slate-600">ชื่อบัญชี LINE (เก็บแยกอัตโนมัติ)</span><span class="font-bold text-[#0D7A66] truncate max-w-[60%]">' + (state.lineProfile.displayName || '-') + '</span></div>' +
-          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">7. ชื่อ–นามสกุลจริง (ตามบัตรประชาชน) *</label><input value="' + state.draft.fullName + '" oninput="state.draft.fullName=this.value" placeholder="เช่น นายสมชาย ใจดี" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-[#0F8A73] focus:outline-none text-base" required /><div class="text-xs text-slate-500 mt-1">กรุณากรอกชื่อ-นามสกุลจริง ไม่ใช่ชื่อเล่นใน LINE</div></div>' +
-          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">8. เบอร์โทรศัพท์ *</label><input value="' + state.draft.phone + '" type="tel" inputmode="tel" placeholder="เช่น 0812345678" oninput="state.draft.phone=this.value" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-[#0F8A73] focus:outline-none text-base" required /></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">7. ชื่อ–นามสกุลจริง (ตามบัตรประชาชน) *</label><input id="book-fullname-input" value="' + state.draft.fullName + '" oninput="state.draft.fullName=this.value" placeholder="เช่น นายสมชาย ใจดี" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-[#0F8A73] focus:outline-none text-base" required /><div class="text-xs text-slate-500 mt-1">กรุณากรอกชื่อ-นามสกุลจริง ไม่ใช่ชื่อเล่นใน LINE</div></div>' +
+          '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">8. เบอร์โทรศัพท์ *</label><input id="book-phone-input" value="' + state.draft.phone + '" type="tel" inputmode="tel" placeholder="เช่น 0812345678" oninput="state.draft.phone=this.value" class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-[#0F8A73] focus:outline-none text-base" required /></div>' +
           '<div><label class="text-sm font-bold text-slate-700 block mb-1.5">อาการเบื้องต้น (ถ้ามี)</label><input value="' + state.draft.symptoms + '" oninput="state.draft.symptoms=this.value" placeholder="เช่น ปวดฟัน, ขูดหินปูน..." class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 text-base" /></div>' +
           '<button id="book-submit-btn" type="submit" ' + (cidOk && state.draft.slotId ? '' : 'disabled') + ' class="w-full py-4 rounded-2xl bg-[#06C755] hover:bg-[#05a847] disabled:opacity-50 text-white font-bold text-lg shadow-md">ยืนยันการนัดหมายทันที</button>' +
         '</form>';
       } else if (state.liffTab === 'my') {
-        body = lineBanner + '<div class="space-y-3">' + (state.myAppointments.length === 0 ? '<div class="bg-white rounded-2xl border p-8 text-center text-base text-slate-400">ยังไม่มีรายการนัดหมาย</div>' : state.myAppointments.map(function(a){
+        const cidLookupForm = '<form onsubmit="lookupMyByCid(event)" class="bg-white rounded-2xl border border-[#D8ECE5] p-3.5 flex gap-2 shadow-sm"><input id="my-cid-search" type="tel" inputmode="numeric" maxlength="13" value="' + esc(state.myCidSearch || '') + '" placeholder="ค้นหานัดด้วยเลขบัตรประชาชน 13 หลัก..." class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono focus:border-[#0F8A73] focus:outline-none" /><button type="submit" class="px-4 py-2 rounded-xl bg-[#0F8A73] text-white text-sm font-bold shrink-0">ค้นหา</button></form>';
+        body = lineBanner + cidLookupForm + '<div class="space-y-3">' + (state.myAppointments.length === 0 ? '<div class="bg-white rounded-2xl border p-8 text-center text-base text-slate-400">ยังไม่มีรายการนัดหมาย</div>' : state.myAppointments.map(function(a){
           return '<div onclick="openCard(\'' + a.id + '\')" class="cursor-pointer bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1.5"><div class="flex justify-between items-center"><span class="font-mono text-sm font-bold text-emerald-700">' + a.bookingCode + '</span>' + badgeStatus(a.status) + '</div><div class="font-bold text-base text-slate-900">' + a.serviceName + '</div><div class="text-sm text-slate-700 font-medium">' + fmtDate(a.appointmentDate) + ' • ' + a.startTime + '-' + a.endTime + ' น.</div><div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-semibold">' + (a.healthRight || '-') + '</span>' + (a.dentistName ? '<span class="text-teal-700 font-medium">' + a.dentistName + '</span>' : '') + '</div></div>';
         }).join('')) + '</div>';
       } else if (state.liffTab === 'card' && state.selectedCard) {
@@ -1178,7 +1317,7 @@
           let quickBtns = '';
           if (a.status === 'CONFIRMED' || a.status === 'RESCHEDULED') {
             quickBtns = '<button onclick="patchAppt(\'' + a.id + '\',\'CHECKED_IN\')" class="px-3 py-1.5 rounded-xl bg-[#0F8A73] hover:bg-[#0B715E] text-white text-xs font-bold shadow-sm">เช็กอิน</button>' +
-                        '<button onclick="patchAppt(\'' + a.id + '\',\'RESCHEDULED\',\'เลื่อนนัดฉุกเฉินโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button>' +
+                        '<button onclick="openRescheduleModal(\'' + a.id + '\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button>' +
                         '<button onclick="patchAppt(\'' + a.id + '\',\'CANCELLED\',\'ยกเลิกโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold">ยกเลิก</button>';
           } else if (a.status === 'CHECKED_IN') {
             quickBtns = '<button onclick="patchAppt(\'' + a.id + '\',\'COMPLETED\')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">เสร็จสิ้น</button>';
@@ -1306,7 +1445,7 @@
                   let quickBtn = '';
                   if (a.status === 'CONFIRMED' || a.status === 'RESCHEDULED') {
                     quickBtn = '<button onclick="event.stopPropagation();patchAppt(\'' + a.id + '\',\'CHECKED_IN\')" class="px-3 py-1.5 rounded-xl bg-[#0F8A73] hover:bg-[#0B715E] text-white text-xs font-bold shadow-sm">เช็กอิน</button>' +
-                               '<button onclick="event.stopPropagation();patchAppt(\'' + a.id + '\',\'RESCHEDULED\',\'เลื่อนนัดฉุกเฉินโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button>';
+                               '<button onclick="event.stopPropagation();openRescheduleModal(\'' + a.id + '\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button>';
                   } else if (a.status === 'CHECKED_IN') {
                     quickBtn = '<button onclick="event.stopPropagation();patchAppt(\'' + a.id + '\',\'COMPLETED\')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">เสร็จสิ้น</button>';
                   }
@@ -1386,7 +1525,7 @@
         let btns = '<span class="text-xs text-slate-400">-</span>';
         if (a.status === 'CONFIRMED' || a.status === 'RESCHEDULED') {
           btns = '<button onclick="patchAppt(\'' + a.id + '\',\'CHECKED_IN\')" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm">เช็กอิน</button> ' +
-                 '<button onclick="patchAppt(\'' + a.id + '\',\'RESCHEDULED\',\'เลื่อนนัดฉุกเฉินโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button> ' +
+                 '<button onclick="openRescheduleModal(\'' + a.id + '\')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">เลื่อน</button> ' +
                  '<button onclick="patchAppt(\'' + a.id + '\',\'CANCELLED\',\'ยกเลิกโดยเจ้าหน้าที่\')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold">ยกเลิก</button>';
         } else if (a.status === 'CHECKED_IN') {
           btns = '<button onclick="patchAppt(\'' + a.id + '\',\'COMPLETED\')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">เสร็จสิ้น</button>';
@@ -1864,6 +2003,58 @@
       if (ip) ip.value = p;
     }
 
+    function renderStaffModals(d) {
+      let out = '';
+      if (state.staffWalkinOpen) {
+        const clinics = d.clinics || [];
+        const svcs = d.services || [];
+        const openSlots = (d.upcomingSlots || []).filter(function(s){ return s.status === 'OPEN' && s.bookedCount < s.maxQuota; });
+        const clinicOpts = clinics.map(function(c){ return '<option value="' + c.id + '">' + esc(c.name) + '</option>'; }).join('');
+        const srvOpts = svcs.map(function(s){ return '<option value="' + s.id + '">' + esc(s.name) + ' (' + esc(s.clinicName) + ')</option>'; }).join('');
+        const slotOpts = openSlots.length === 0
+          ? '<option value="">-- ไม่มีรอบว่าง --</option>'
+          : openSlots.slice(0, 80).map(function(s){ return '<option value="' + s.id + '">' + fmtDate(s.date) + ' • ' + s.startTime + '-' + s.endTime + ' น. (ว่าง ' + (s.maxQuota - s.bookedCount) + ')</option>'; }).join('');
+        const rightOpts = HEALTH_RIGHTS.map(function(r){ return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('');
+        out += '<div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">' +
+          '<form onsubmit="submitWalkinBook(event)" class="bg-white rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-[#D4EAE2] fade-up">' +
+            '<div class="bg-[#0F8A73] text-white px-6 py-4 flex items-center justify-between"><div class="font-bold text-lg">+ จองนัดแทนคนไข้ (หน้าเคาน์เตอร์ / โทรนัด)</div><button type="button" onclick="state.staffWalkinOpen=false;render()" class="text-white/80 hover:text-white font-bold text-lg">✕</button></div>' +
+            '<div class="p-6 space-y-3.5 text-sm">' +
+              '<div><label class="font-bold text-slate-700 block mb-1">คลินิก *</label><select id="wk-clinic" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white">' + clinicOpts + '</select></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">หัตถการ *</label><select id="wk-service" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white">' + srvOpts + '</select></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">วัน-เวลาที่ว่าง *</label><select id="wk-slot" class="w-full px-3.5 py-2.5 rounded-xl border border-[#0F8A73] bg-[#F4FBF8] font-semibold" required>' + slotOpts + '</select></div>' +
+              '<div class="grid sm:grid-cols-2 gap-3">' +
+                '<div><label class="font-bold text-slate-700 block mb-1">เลขบัตรประชาชน 13 หลัก *</label><input id="wk-cid" maxlength="13" inputmode="numeric" placeholder="กรอก 13 หลัก" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono" required /></div>' +
+                '<div><label class="font-bold text-slate-700 block mb-1">เบอร์โทรศัพท์ *</label><input id="wk-phone" type="tel" placeholder="08xxxxxxxx" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300" required /></div>' +
+              '</div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">ชื่อ-นามสกุลจริง *</label><input id="wk-name" placeholder="เช่น นายสมชาย ใจดี" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300" required /></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">สิทธิ์การรักษา</label><select id="wk-right" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white">' + rightOpts + '</select></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">อาการ/หมายเหตุ</label><input id="wk-symptoms" placeholder="ระบุอาการหรือหมายเหตุ (ถ้ามี)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300" /></div>' +
+              '<div class="flex justify-end gap-2 pt-2"><button type="button" onclick="state.staffWalkinOpen=false;render()" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold">ยกเลิก</button><button type="submit" class="px-6 py-2.5 rounded-xl bg-[#0F8A73] hover:bg-[#0B715E] text-white font-bold shadow-sm">บันทึกนัดหมาย</button></div>' +
+            '</div>' +
+          '</form>' +
+        '</div>';
+      }
+      if (state.staffRescheduleAppt) {
+        const a = state.staffRescheduleAppt;
+        const openSlots = (d.upcomingSlots || []).filter(function(s){ return s.status === 'OPEN' && s.bookedCount < s.maxQuota && s.id !== a.slotId; });
+        const slotOpts = openSlots.length === 0
+          ? '<option value="">-- ไม่มีรอบเวลาว่างอื่น --</option>'
+          : openSlots.slice(0, 80).map(function(s){ return '<option value="' + s.id + '">' + fmtDate(s.date) + ' • ' + s.startTime + '-' + s.endTime + ' น. (' + esc(s.clinicName) + ')</option>'; }).join('');
+        out += '<div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">' +
+          '<form onsubmit="submitReschedule(event)" class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-amber-200 fade-up overflow-hidden">' +
+            '<div class="bg-amber-600 text-white px-6 py-4 flex items-center justify-between"><div class="font-bold text-base">เลื่อนนัดหมายไปวัน-เวลาใหม่</div><button type="button" onclick="state.staffRescheduleAppt=null;render()" class="text-white/80 hover:text-white font-bold">✕</button></div>' +
+            '<div class="p-6 space-y-4 text-sm">' +
+              '<div class="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-0.5"><div class="font-bold text-slate-900">' + esc(a.patientName) + ' (' + esc(a.bookingCode) + ')</div><div class="text-xs text-slate-600">นัดเดิม: ' + fmtDate(a.appointmentDate) + ' • ' + a.startTime + '-' + a.endTime + ' น.</div></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">เลือกวัน-เวลาใหม่ที่ว่าง *</label><select id="rs-slot" class="w-full px-3.5 py-2.5 rounded-xl border border-amber-400 bg-white font-semibold" required>' + slotOpts + '</select></div>' +
+              '<div><label class="font-bold text-slate-700 block mb-1">เหตุผลการเลื่อนนัด</label><input id="rs-reason" value="เลื่อนนัดตามคำขอ / เจ้าหน้าที่ปรับตาราง" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300" /></div>' +
+              '<div class="flex justify-end gap-2 pt-1"><button type="button" onclick="state.staffRescheduleAppt=null;render()" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold">ยกเลิก</button><button type="submit" class="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-sm">ยืนยันเลื่อนนัด</button></div>' +
+            '</div>' +
+          '</form>' +
+        '</div>';
+      }
+      return out;
+    }
+
     function renderStaff() {
       if (!state.staffUser) {
         return '<div class="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-teal-950 flex items-center justify-center p-5">' +
@@ -2097,7 +2288,10 @@
               '<div><div class="flex items-center gap-2"><h1 class="text-lg sm:text-xl font-bold text-slate-900">' + curMeta[0] + '</h1><span class="hidden sm:inline-block px-2.5 py-0.5 rounded-full bg-[#E6F6F2] text-[#0D7A66] text-xs font-bold">บริการออนไลน์</span></div><p class="text-xs sm:text-sm text-slate-500 mt-0.5">' + curMeta[1] + '</p></div>' +
             '</div>' +
             '<div class="flex items-center gap-2">' +
-              '<button type="button" onclick="loadStaffData().then(function(){ render(); toast(\'อัปเดตข้อมูลล่าสุดแล้ว\'); })" class="px-4 py-2 rounded-xl border border-[#CBE4DC] bg-white hover:bg-[#F2FAF7] text-[#0D7A66] text-xs sm:text-sm font-bold shadow-sm">รีเฟรชข้อมูล</button>' +
+              '<button type="button" onclick="openWalkinModal()" class="px-3.5 py-2 rounded-xl bg-[#0F8A73] hover:bg-[#0B715E] text-white text-xs sm:text-sm font-bold shadow-sm">+ จองนัดแทนคนไข้</button>' +
+              '<button type="button" onclick="printDailyQueue()" class="px-3 py-2 rounded-xl border border-[#CBE4DC] bg-white hover:bg-[#F2FAF7] text-slate-700 text-xs sm:text-sm font-bold">พิมพ์ใบคิว</button>' +
+              '<button type="button" onclick="exportStaffCsv()" class="px-3 py-2 rounded-xl border border-[#CBE4DC] bg-white hover:bg-[#F2FAF7] text-slate-700 text-xs sm:text-sm font-bold">Export CSV</button>' +
+              '<button type="button" onclick="loadStaffData().then(function(){ render(); toast(\'อัปเดตข้อมูลล่าสุดแล้ว\'); })" class="px-3.5 py-2 rounded-xl border border-[#CBE4DC] bg-white hover:bg-[#F2FAF7] text-[#0D7A66] text-xs sm:text-sm font-bold shadow-sm">รีเฟรช</button>' +
             '</div>' +
           '</div>' +
 
@@ -2105,6 +2299,7 @@
             content +
           '</main>' +
         '</div>' +
+        renderStaffModals(d) +
       '</div>';
     }
     function renderLoadingSkeleton() {
